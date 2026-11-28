@@ -132,7 +132,7 @@ module utmi_host_link #(
     // (the Reset bit self-clears: the stored value never keeps it, so only a write or set with it pulses)
 
     // ---------------- receive / RX CMD ----------------
-    reg [1:0] ls_rep = 2'b01;
+    reg [1:0] ls_rep = 2'b00;          // as rxcmd's reset value: a line already in J is reported
     reg       rxa_d = 1'b0;
     always @(posedge clk) begin
         rxcmd_valid <= 1'b0;
@@ -140,7 +140,7 @@ module utmi_host_link #(
         rx_end      <= 1'b0;
         rxa_d       <= utmi_rxactive;
         if (rst) begin
-            rx_active <= 1'b0; rx_err <= 1'b0; ls_rep <= 2'b01;
+            rx_active <= 1'b0; rx_err <= 1'b0; ls_rep <= 2'b00; rxcmd <= 8'h00;
         end else begin
             if (utmi_rxactive && !rxa_d) begin rx_active <= 1'b1; rx_err <= 1'b0; end
             if (utmi_rxvalid && utmi_rxactive) begin rx_data <= utmi_data_in; rx_valid <= 1'b1; end
