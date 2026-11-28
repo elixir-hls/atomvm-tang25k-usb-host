@@ -19,6 +19,11 @@
 // one (tx_last), and the client keeps up (one byte per clock, as ulpi_link's source must). tx_done
 // pulses when the PHY took the last byte; then no packet starts for POST_STP clocks (the inter-packet
 // gap, as ulpi_link's POST_STP). tx_abort never pulses (nothing takes the bus from the link).
+//
+// Not as on the USB3300: no HostDisconnect in the RX CMD (and no LineState change in HS operation, above),
+// USB Interrupt Status reads VbusValid / SessValid always, tx_done comes before the PHY's EOP (the PHY
+// took the last byte), and a register request while one is running is dropped (the host's CmdHandshake
+// never sends one then).
 module utmi_host_link #(
     parameter POST_STP = 18,           // the gap after a packet (ulpi_link's parameter name)
     parameter START    = 3
@@ -99,7 +104,7 @@ module utmi_host_link #(
             if (reg_we) begin
                 case (reg_addr)
                 6'h04, 6'h05, 6'h06: begin
-                    func_ctrl <= upd(func_ctrl, reg_addr[1:0] - 2'd0, reg_wdata) & 8'h7f;
+                    func_ctrl <= upd(func_ctrl, reg_addr[1:0] - 2'd0, reg_wdata) & 8'h5f;   // Reset not kept
                     if (upd(func_ctrl, reg_addr[1:0] - 2'd0, reg_wdata) & 8'h20) rst_pulse <= 4'd15;
                 end
                 6'h07, 6'h08, 6'h09: iface_ctrl <= upd(iface_ctrl, reg_addr[1:0] - 2'd3, reg_wdata);
@@ -124,7 +129,7 @@ module utmi_host_link #(
             end
         end
     end
-    // (the Reset bit self-clears: the stored value never keeps it)
+    // (the Reset bit self-clears: the stored value never keeps it, so only a write or set with it pulses)
 
     // ---------------- receive / RX CMD ----------------
     reg [1:0] ls_rep = 2'b01;
@@ -138,7 +143,7 @@ module utmi_host_link #(
             rx_active <= 1'b0; rx_err <= 1'b0; ls_rep <= 2'b01;
         end else begin
             if (utmi_rxactive && !rxa_d) begin rx_active <= 1'b1; rx_err <= 1'b0; end
-            if (utmi_rxvalid) begin rx_data <= utmi_data_in; rx_valid <= 1'b1; end
+            if (utmi_rxvalid && utmi_rxactive) begin rx_data <= utmi_data_in; rx_valid <= 1'b1; end
             if (utmi_rxerror && utmi_rxactive) rx_err <= 1'b1;
             if (!utmi_rxactive && rxa_d) begin rx_active <= 1'b0; rx_end <= 1'b1; end
             // RX CMD view: RxActive / RxError, VbusValid, LineState
@@ -159,22 +164,23 @@ module utmi_host_link #(
     reg        in_pkt = 1'b0;           // client side: within a packet (TXCMD taken, last not yet)
     reg        have_last = 1'b0;        // the packet's last byte is in the FIFO
     reg        u_on = 1'b0;             // UTMI TxValid
-    reg  [5:0] gap = 6'd0;
+    localparam GW = $clog2(POST_STP + 2);
+    reg  [GW-1:0] gap = 0;
     // client: TXCMD taken at once (when no packet is in progress and the gap is over), data while room
-    assign tx_ack = !rst && tx_valid && (cmd ? (!in_pkt && !u_on && gap == 6'd0 && cnt == 4'd0)
+    assign tx_ack = !rst && tx_valid && (cmd ? (!in_pkt && !u_on && gap == 0 && cnt == 4'd0)
                                              : (in_pkt && cnt < 4'd7));
     wire [8:0] head = mem[rp[2:0]];
     assign utmi_txvalid  = u_on;
     assign utmi_data_out = head[7:0];
-    wire u_take = u_on && utmi_txready;
+    wire u_take = u_on && utmi_txready && cnt != 4'd0;   // an underrun (the client fell behind) holds rp
     reg  [7:0] pkts = 8'd0;
     always @(posedge clk) begin
         tx_done  <= 1'b0;
         tx_abort <= 1'b0;
         if (rst) begin
-            wp <= 4'd0; rp <= 4'd0; cmd <= 1'b1; in_pkt <= 1'b0; have_last <= 1'b0; u_on <= 1'b0; gap <= 6'd0;
+            wp <= 4'd0; rp <= 4'd0; cmd <= 1'b1; in_pkt <= 1'b0; have_last <= 1'b0; u_on <= 1'b0; gap <= 0;
         end else begin
-            if (gap != 6'd0) gap <= gap - 1'b1;
+            if (gap != 0) gap <= gap - 1'b1;
             if (tx_ack) begin
                 if (cmd) begin
                     cmd <= tx_last;                         // a TXCMD-only packet ends here (none in practice)

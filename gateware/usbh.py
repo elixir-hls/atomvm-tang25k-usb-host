@@ -122,7 +122,7 @@ class UTMI(Record):
     DataIn / DataOut, named by direction to keep them apart from utmi_host_link's ports."""
     LAYOUT = [
         ("clk",         1),     # in : the 60 MHz UTMI clock (the host's ulpi domain)
-        ("reset",       1),     # out: PHY reset (CSR ctrl.phy_reset, or Function Control Reset)
+        ("reset",       1),     # out: PHY reset (CSR ctrl.phy_reset, or Function Control Reset); asynchronous to clk, the PHY synchronises it
         ("tx_data",     8),     # out: DataIn, the byte to send
         ("txvalid",     1),     # out: TxValid
         ("txready",     1),     # in : TxReady
