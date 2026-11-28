@@ -90,7 +90,10 @@ D+ / D- (the host's), ESD protection with low capacitance, and VBUS 5 V for the 
 Dock's 5 V, with a fuse; a PMOD has only 3.3 V).
 
 The PHY's clocks are `usbphy_pclk` (120 MHz) and `usbphy_clk60` (60 MHz, the host's link clock) in
-the timing report; they are constrained by the package. Another block that uses J6 by default
+the timing report; they are constrained by the package. Their margin moves with the placement
+(the FM radio: +0.6% to +6.7% on usbphy_pclk), so an application usually accepts it in its
+hls.env: `export EHLS_MARGIN_WAIVE='usbphy_pclk,usbphy_clk60'` (they still have to meet the
+constraint). Another block that uses J6 by default
 (the RPi display) moves elsewhere with its `pins:`.
 
 Another PHY with a UTMI: its package makes the host before the blocks use it,
