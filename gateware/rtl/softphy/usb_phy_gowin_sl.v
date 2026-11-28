@@ -143,8 +143,8 @@ module usb_phy_gowin_sl #(
     wire rst = prst | rst_i_p;
 
     // ---- link clock phase: ph = 1 in the pclk cycle that ends on a clk60 edge ----
-    // The two dividers run from different FCLKs (960 / 480 MHz) and can start one 960 MHz period
-    // apart, so a clk60 edge may lag "its" pclk edge by ~1 ns: a pclk toggle sampled by clk60 (as
+    // The two dividers run from different FCLKs (960 / 480 MHz) and can start up to one FCLK period
+    // apart (1 to 2 ns), so a clk60 edge may lag "its" pclk edge: a pclk toggle sampled by clk60 (as
     // usb_phy_gowin_p.v does) is then a same-edge hold race and ph came up inverted on some loads
     // (no HS reception at all). Instead a clk60 toggle is sampled on the pclk falling edge, half a
     // period away from any clk60 edge: it changes in the half cycle after a clk60 edge E, the next
@@ -234,7 +234,7 @@ module usb_phy_gowin_sl #(
     // (hold-level) bits in idle at exactly the rate the PHY consumes, so nothing is lost by dropping
     // them, and a packet then starts with an empty accumulator (no stale bits ahead of its SYNC).
     // The window opens with the first word carrying transitions (the SYNC; the CDR/gearbox output
-    // lags the input by DLY (OsCdr 9, UsbCdr 4) + a few words, so the clear ends before the SYNC bits arrive) and
+    // lags the input by DLY (9, OsCdr and UsbCdr) + a few words, so the clear ends before the SYNC bits arrive) and
     // closes once idle has lasted 25 words, i.e. after the packet tail has left the pipeline.
     wire toggling = (samples_m != 16'h0) && (samples_m != 16'hffff);
     reg  act;
@@ -317,7 +317,7 @@ module usb_phy_gowin_sl #(
     wire       se0_ok = !(CMP1 && (utmi_xcvrselect_i == 2'b00) && utmi_termselect_i);
     wire       l_se0m = l_se0 & se0_ok;
     // The pclk registers above are launched at E + T and sampled at the clk60 edge E'; the two CLKDIVs
-    // can leave reset one FCLK apart (2 ns) and the placement adds skew, so the crossing must stay a
+    // can leave reset up to one FCLK period apart (2.1 ns at 480 MHz, the SDC's uncertainty) and the placement adds skew, so the crossing must stay a
     // plain register-to-register path: the mux below is quasi-static (hs_sel) and its result is
     // re-registered in clk60 before any PHY logic sees it (one clk60 of extra receive latency).
     wire [7:0] m_dd = hs_sel ? l_word : {8{l_dd}};

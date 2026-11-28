@@ -36,8 +36,8 @@ module tb_host_utmi;
         .utmi_opmode(h_u_opmode), .utmi_xcvrselect(h_u_xcvr), .utmi_termselect(h_u_termsel),
         .phy_reset(h_phy_rst), .drv_vbus(h_vbus), .pulldowns(h_pds));
     assign {h_pd_dm, h_pd_dp} = h_pds;
-    assign {h_pd_dm, h_pd_dp} = h_pds;
-    UsbPhy #(.W(8), .FS_CLOCKS_PER_BIT(5), .LS_CLOCKS_PER_BIT(40)) u_hphy(.i_clk(clk), .i_rst(h_phy_rst),
+    // the host's PHY as built (usb_phy_gowin_sl LITE: SE0_WORD = 1)
+    UsbPhy #(.W(8), .FS_CLOCKS_PER_BIT(5), .LS_CLOCKS_PER_BIT(40), .SE0_WORD(1)) u_hphy(.i_clk(clk), .i_rst(h_phy_rst),
         .i_utmi_data_out(h_u_out), .i_utmi_txvalid(h_u_txvalid), .o_utmi_txready(h_u_txready),
         .o_utmi_data_in(h_u_in), .o_utmi_rxactive(h_u_rxactive), .o_utmi_rxvalid(h_u_rxvalid),
         .o_utmi_rxerror(h_u_rxerror), .o_utmi_linestate(h_u_linestate),

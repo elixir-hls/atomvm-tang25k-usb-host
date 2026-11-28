@@ -13,7 +13,8 @@ VBUS comes from the board, no pull-up (a host). The four pairs and the two termi
 Clocks: the board's 50 MHz (ClockSignal("por")) -> PLL 60 MHz -> PLL 960 / 480 MHz -> the PHY's pclk
 (120 MHz) and clk60 (60 MHz, the UTMI clock: USBHost's ulpi domain). They are constrained here as base
 clocks on the primitives' outputs, one asynchronous group (they meet the SoC only through
-synchronisers). The two CLKDIVs leave reset up to one 480 MHz period apart: 2.1 ns setup uncertainty
+synchronisers). The two CLKDIVs (from 960 and 480 MHz) leave reset up to one FCLK period apart, at most one 480 MHz
+period: 2.1 ns setup uncertainty
 between them, as in the author's timing_sl.sdc. Names: usbphy_f960, usbphy_f480, usbphy_pclk, usbphy_clk60.
 """
 import os
