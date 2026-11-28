@@ -7,10 +7,17 @@ USB host (ULPI, USB3300) for the LiteX SoC.
   S3: transaction engine (SETUP/OUT/IN/PING) with packet buffers on the bus.
   S5: bulk IN engine (continuous IN on the IQ endpoint) -> `iq` byte stream in the sys domain.
 
+The link to the PHY (`link`):
+  "ulpi" : ulpi_link.v on the ULPI pads of a USB3300 (`pads`: clk, data, dir, nxt, stp, rst).
+  "utmi" : utmi_host_link.v on the UTMI of a PHY in the FPGA (`pads`: a UTMI record, below).
+           It answers the ULPI register accesses of src/ as a USB3300 does, so the C library and
+           the blocks behind the link are the same for both.
+
 Clock domains
   sys  : CPU / CSRs.
-  ulpi : 60 MHz from the PHY's CLKOUT (pads.clk, a GCLK pin). It stops while the PHY is
-         in reset, so nothing on the sys side waits on it without a timeout in software.
+  ulpi : the link's 60 MHz clock: the PHY's CLKOUT (pads.clk, a GCLK pin) on ULPI, the PHY's
+         UTMI clock (pads.clk) on UTMI. On ULPI it stops while the PHY is in reset, so nothing
+         on the sys side waits on it without a timeout in software.
 
 CSRs (all in sys)
   ctrl      : phy_reset (USB3300 RESET pin, active high).
@@ -41,14 +48,16 @@ packet, in order. Nothing consumed -> the FIFO fills -> the engine stops asking.
 Packet buffers (bus slave "usbh_buf", uncached): TX at +0x000 (512 B, write), RX at +0x800
 (512 B, read). Little-endian bytes in 32-bit words.
 
-Timing constraints: the ULPI pads get set_input_delay / set_output_delay from the USB3300
-datasheet (Table 6.2): PHY output delay 2.0-5.0 ns, PHY input setup 5.0 ns / hold 0 ns, with
-+-0.5 ns allowed for clock/data skew on the wiring. The STA then shows whether posedge
-capture meets setup/hold on this board (docs/progress.md, S1).
+Timing constraints (ULPI): the ULPI clock gets a 60 MHz period constraint, and the ULPI pads
+set_input_delay / set_output_delay from the USB3300 datasheet (Table 6.2): PHY output delay
+2.0-5.0 ns, PHY input setup 5.0 ns / hold 0 ns, with +-0.5 ns allowed for clock/data skew on
+the wiring. The STA then shows whether posedge capture meets setup/hold on this board
+(docs/progress.md, S1). On UTMI there are no pads and the clock comes from the PHY, so the
+PHY's design constrains it (and its clock groups against sys).
 """
 import os
 
-from migen import Constant, ClockDomain, ClockSignal, ResetSignal, Instance, Signal, If, Replicate, Cat, ClockDomainsRenamer
+from migen import Constant, ClockDomain, ClockSignal, ResetSignal, Instance, Signal, If, Replicate, Cat, ClockDomainsRenamer, Record
 from migen.genlib.cdc import MultiReg, PulseSynchronizer, BusSynchronizer
 from migen.genlib.resetsync import AsyncResetSynchronizer
 
@@ -107,16 +116,47 @@ PHY_TSU, PHY_TH = 5.0, 0.0
 SKEW = 0.5
 
 
+class UTMI(Record):
+    """The UTMI between USBHost(link="utmi") and a PHY in the FPGA. Directions are seen from the
+    link (out = USBHost drives it, in = the PHY's design does); tx_data / rx_data are UTMI 1.05's
+    DataIn / DataOut, named by direction to keep them apart from utmi_host_link's ports."""
+    LAYOUT = [
+        ("clk",         1),     # in : the 60 MHz UTMI clock (the host's ulpi domain)
+        ("reset",       1),     # out: PHY reset (CSR ctrl.phy_reset, or Function Control Reset)
+        ("tx_data",     8),     # out: DataIn, the byte to send
+        ("txvalid",     1),     # out: TxValid
+        ("txready",     1),     # in : TxReady
+        ("rx_data",     8),     # in : DataOut, the byte received
+        ("rxactive",    1),     # in : RxActive
+        ("rxvalid",     1),     # in : RxValid
+        ("rxerror",     1),     # in : RxError
+        ("linestate",   2),     # in : LineState
+        ("opmode",      2),     # out: OpMode
+        ("xcvrselect",  2),     # out: XcvrSelect
+        ("termselect",  1),     # out: TermSelect
+        ("dp_pulldown", 1),     # out: DpPulldown (UTMI+; ULPI OTG Control)
+        ("dm_pulldown", 1),     # out: DmPulldown
+        ("drv_vbus",    1),     # out: DrvVbus
+    ]
+
+    def __init__(self, **kw):
+        super().__init__(self.LAYOUT, **kw)
+
+
 class USBHost(LiteXModule):
-    def __init__(self, platform, pads, sys_clk_freq):
+    """The USB host. pads: the ULPI pads (link "ulpi") or a UTMI record (link "utmi")."""
+    def __init__(self, platform, pads, sys_clk_freq, link="ulpi"):
+        if link not in ("ulpi", "utmi"):
+            raise ValueError(f"USBHost: link is \"ulpi\" or \"utmi\", not {link!r}")
         # ---- ulpi clock domain ----
         self.cd_ulpi = ClockDomain()
         self.comb += self.cd_ulpi.clk.eq(pads.clk)
-        platform.add_period_constraint(pads.clk, 1e9 / 60e6, name="ulpi_clk")
+        if link == "ulpi":
+            platform.add_period_constraint(pads.clk, 1e9 / 60e6, name="ulpi_clk")
 
         # ---- CSRs ----
         self.ctrl = CSRStorage(fields=[
-            CSRField("phy_reset", size=1, description="USB3300 RESET pin (1 = in reset)."),
+            CSRField("phy_reset", size=1, description="PHY reset: the USB3300 RESET pin, or the UTMI PHY's reset (1 = in reset)."),
         ])
         self.reg_cmd = CSRStorage(fields=[
             CSRField("addr",  size=6, offset=0),
@@ -130,7 +170,6 @@ class USBHost(LiteXModule):
         ])
         self.ulpi_freq = FreqMeter(period=int(sys_clk_freq), clk=self.cd_ulpi.clk)
 
-        self.comb += pads.rst.eq(self.ctrl.fields.phy_reset)
         self.specials += AsyncResetSynchronizer(self.cd_ulpi,
             ResetSignal("sys") | self.ctrl.fields.phy_reset)
 
@@ -373,17 +412,14 @@ class USBHost(LiteXModule):
                   "usb_xact_arb.v", "usb_bulk_in.v"):
             platform.add_source(os.path.join(RTL_DIR, f))
 
-        # ---- ULPI link ----
+        # ---- link: ulpi_link or utmi_host_link, the same client ports ----
         dbg_u = Signal(16)
-        self.link_dbg = CSRStatus(16, description="ulpi_link debug (levels, not coherent): "
-            "{st[2:0], reg_pend, drive_en, dir, nxt, rx_active, wr_nxt2, rx_pkts[6:0]}.")
+        self.link_dbg = CSRStatus(16, description="link debug (levels, not coherent). ulpi_link: "
+            "{st[2:0], reg_pend, drive_en, dir, nxt, rx_active, wr_nxt2, rx_pkts[6:0]}; "
+            "utmi_host_link: {cmd, in_pkt, have_last, txvalid, fifo_cnt[3:0], tx_pkts[7:0]}.")
         self.specials += MultiReg(dbg_u, self.link_dbg.status)
-        data_i, data_o, data_oe = Signal(8), Signal(8), Signal()
-        self.specials += Tristate(pads.data, data_o, Replicate(data_oe, 8), data_i)
-        self.specials += Instance("ulpi_link",
+        client = dict(
             i_clk=ClockSignal("ulpi"), i_rst=ResetSignal("ulpi"),
-            i_dir_i=pads.dir, i_nxt_i=pads.nxt, i_data_i=data_i,
-            o_data_o=data_o, o_data_oe=data_oe, o_stp_o=pads.stp,
             i_reg_req=reg_req, i_reg_we=we_u, i_reg_addr=addr_u, i_reg_wdata=wdata_u,
             o_reg_done=reg_done, o_reg_rdata=reg_rdata,
             i_tx_valid=tx_valid, i_tx_data=tx_data, i_tx_last=tx_last,
@@ -391,6 +427,31 @@ class USBHost(LiteXModule):
             o_rxcmd=rxcmd,
             o_rx_active=rx_active, o_rx_valid=rx_valid, o_rx_data=rx_data,
             o_rx_end=rx_end, o_rx_err=rx_err, o_dbg=dbg_u,
+        )
+        if link == "ulpi":
+            self._ulpi_link(platform, pads, client)
+        else:
+            self._utmi_link(platform, pads, client)
+
+    def _utmi_link(self, platform, utmi, client):
+        phy_reset = Signal()            # Function Control Reset (a pulse) or the link's reset
+        self.comb += utmi.reset.eq(self.ctrl.fields.phy_reset | phy_reset)
+        self.specials += Instance("utmi_host_link", **client,
+            o_utmi_data_out=utmi.tx_data, o_utmi_txvalid=utmi.txvalid, i_utmi_txready=utmi.txready,
+            i_utmi_data_in=utmi.rx_data, i_utmi_rxactive=utmi.rxactive, i_utmi_rxvalid=utmi.rxvalid,
+            i_utmi_rxerror=utmi.rxerror, i_utmi_linestate=utmi.linestate,
+            o_utmi_opmode=utmi.opmode, o_utmi_xcvrselect=utmi.xcvrselect, o_utmi_termselect=utmi.termselect,
+            o_phy_reset=phy_reset, o_drv_vbus=utmi.drv_vbus,
+            o_pulldowns=Cat(utmi.dp_pulldown, utmi.dm_pulldown))
+        platform.add_source(os.path.join(RTL_DIR, "utmi_host_link.v"))
+
+    def _ulpi_link(self, platform, pads, client):
+        self.comb += pads.rst.eq(self.ctrl.fields.phy_reset)
+        data_i, data_o, data_oe = Signal(8), Signal(8), Signal()
+        self.specials += Tristate(pads.data, data_o, Replicate(data_oe, 8), data_i)
+        self.specials += Instance("ulpi_link", **client,
+            i_dir_i=pads.dir, i_nxt_i=pads.nxt, i_data_i=data_i,
+            o_data_o=data_o, o_data_oe=data_oe, o_stp_o=pads.stp,
         )
         platform.add_source(os.path.join(RTL_DIR, "ulpi_link.v"))
 

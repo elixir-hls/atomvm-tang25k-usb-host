@@ -9,6 +9,9 @@ Elixir side, EHLS.Blocks):
 Both share one host per SoC (soc.usbh, CSRs usbh_*, packet buffers usbh_buf); the C side is
 src/usb/ (ULPI registers, bus reset and the HS handshake, transactions, enumeration, hubs).
 
+A PHY in the FPGA (a soft PHY with a UTMI) takes the USB3300's place through add_host(soc, utmi,
+link="utmi"), called by the PHY's package before the blocks here; the C side stays the same.
+
 Default pins: PMOD J4 / J5 of the Sipeed Tang Primer 25K Dock, as in usb-rtl-sdr-tang25k;
 an application moves them with use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0", ...]}]
 (configure). The PHY's RESET may be left unconnected (the PHY module pulls it down).
@@ -44,17 +47,27 @@ def configure(options):
             PINS[sig] = pins
 
 
+def add_host(soc, pads, link="ulpi"):
+    """Make the SoC's USB host on a given PHY: pads = the ULPI pads (link "ulpi") or a
+    usbh.UTMI record (link "utmi", a PHY in the FPGA). A PHY package calls this before the
+    first host(soc); without it, host(soc) makes the host on the USB3300 at PINS."""
+    if hasattr(soc, "usbh"):
+        raise SystemExit("hls_usb_host: the SoC has a USB host already")
+    soc.usbh = USBHost(soc.platform, pads, soc.sys_clk_freq, link=link)
+    soc.bus.add_slave("usbh_buf", soc.usbh.bus,
+                      SoCRegion(origin=0x90000000, size=0x1000, cached=False))
+    return soc.usbh
+
+
 def host(soc):
-    """The SoC's USB host (made on first use)."""
+    """The SoC's USB host (made on first use, on the USB3300 at PINS unless add_host came first)."""
     if not hasattr(soc, "usbh"):
         platform = soc.platform
         platform.add_extension([
             ("ulpi", 0, *[Subsignal(s, Pins(PINS[s])) for s in
                           ("clk", "data", "dir", "nxt", "stp", "rst")], IOStandard("LVCMOS33")),
         ])
-        soc.usbh = USBHost(platform, platform.request("ulpi"), soc.sys_clk_freq)
-        soc.bus.add_slave("usbh_buf", soc.usbh.bus,
-                          SoCRegion(origin=0x90000000, size=0x1000, cached=False))
+        add_host(soc, platform.request("ulpi"))
     return soc.usbh
 
 
