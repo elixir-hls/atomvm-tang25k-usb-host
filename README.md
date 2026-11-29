@@ -64,6 +64,24 @@ Other pins: `use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0", ...]}]`. The 
 be left unconnected (USB3300 modules pull it down); a RESET wire picking up a neighbouring
 signal knocks the PHY out.
 
+## A PHY in the FPGA (UTMI)
+
+In place of the USB3300 the host also runs on a PHY with a UTMI inside the FPGA (a soft PHY):
+`utmi_host_link.v` takes `ulpi_link`'s place with the same ports towards the host, and answers
+the ULPI register accesses of src/ as a USB3300 does (ID 0424:0004), so the C library and the
+blocks stay the same. The PHY's package makes the host before the blocks use it:
+
+```python
+import usbh, hls_usb_host
+
+utmi = usbh.UTMI()       # the PHY drives clk (60 MHz) and the signals into the link
+# ... the PHY, connected to utmi ...
+hls_usb_host.add_host(soc, utmi, link="utmi")
+```
+
+There are no pads then: the PHY's design constrains its 60 MHz clock, and the host adds no
+timing constraints of its own.
+
 From usb-rtl-sdr-tang25k and usb-rtl-sdr-tv.
 
 ## License
