@@ -7,8 +7,10 @@ The soft USB 2.0 HS PHY (rtl/softphy/) for USBHost(link="utmi"), on the pins of 
 Line (per D+ / D-): the pin through 100R to the line (dx_p / dx_n, an LVCMOS33D pair: the driver and
 the differential receiver), a comparator pair (LVDS25) against VREF (cmpdp: D+ / VREF, cmpdm: VREF / D-,
 the latter inverted in the RTL), and a 36R termination to ground switched by a pin (term_dp / term_dn).
-VBUS comes from the board, no pull-up (a host). The four pairs and the two terminations must be in one
-3.3 V bank (Dock J6 by default).
+VBUS comes from the board, no pull-up (a host). Each pair must be a differential pair of the FPGA (P / N, as
+DX_P / DX_N, CMP*_P / CMP*_N) in a 3.3 V bank: Dock J6 by default; J4 has the same pairs at the same PMOD
+positions (DX in bank 7, the rest in bank 6). A bank with an on-chip differential termination gets it
+switched off (DIFF_RESISTOR=OFF); banks 2, 6 and 10 have none (and Gowin refuses the attribute there).
 
 Clocks: the board's 50 MHz (ClockSignal("por")) -> PLL 60 MHz -> PLL 960 / 480 MHz -> the PHY's pclk
 (120 MHz) and clk60 (60 MHz, the UTMI clock: USBHost's ulpi domain). They are constrained here as base
@@ -29,6 +31,11 @@ RTL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rtl", "softp
 SOURCES = ["usb_pkg.sv", "usb_phy_rx.sv", "usb_phy_tx.sv", "usb_phy.sv", "bit_gearbox.sv", "usb_cdr.v",
            "usb_phy_gowin_sl.v", "pll_usb60.v", "pll_hs960.v", "softphy_utmi.v"]
 
+# GW5A-25 MG121 (the Tang Primer 25K's package): the balls of the banks without the on-chip differential
+# termination (2, 6, 10; Gowin's MBGA121N table)
+NO_DIFF_RESISTOR = set("""G1 G2 J1 J2 J4 K1 K2 K4 L1 L2 L3 L4 A10 A11 B10 B11 C10 C11 D10 D11 E10 E11
+                          A2 A3 B1 C1""".split())
+
 # balls of Dock J6 (the soft PHY's PMOD board)
 SOFT_PINS = {
     "dx_p": "F5", "dx_n": "G5",           # J6 1 / 7, through 100R to D+ / D-
@@ -41,16 +48,20 @@ SOFT_PINS = {
 class SoftPHY(LiteXModule):
     def __init__(self, platform, pins=SOFT_PINS, name="softphy_utmi"):
         V = Misc("BANK_VCCIO=3.3")
+
+        def off(pin):           # the termination switched off where the bank has one
+            ball = platform.constraint_manager.connector_manager.resolve_identifiers([pins[pin]])[0]
+            return [] if ball in NO_DIFF_RESISTOR else [Misc("DIFF_RESISTOR=OFF")]
         platform.add_extension([
             ("usb_softphy_dx", 0,
              Subsignal("p", Pins(pins["dx_p"])), Subsignal("n", Pins(pins["dx_n"])),
-             IOStandard("LVCMOS33D"), Misc("PULL_MODE=NONE"), Misc("DIFF_RESISTOR=OFF"), Misc("DRIVE=8"), V),
+             IOStandard("LVCMOS33D"), Misc("PULL_MODE=NONE"), *off("dx_p"), Misc("DRIVE=8"), V),
             ("usb_softphy_cmpdp", 0,
              Subsignal("p", Pins(pins["cmpdp_p"])), Subsignal("n", Pins(pins["cmpdp_n"])),
-             IOStandard("LVDS25"), Misc("PULL_MODE=NONE"), Misc("DIFF_RESISTOR=OFF"), V),
+             IOStandard("LVDS25"), Misc("PULL_MODE=NONE"), *off("cmpdp_p"), V),
             ("usb_softphy_cmpdm", 0,
              Subsignal("p", Pins(pins["cmpdm_p"])), Subsignal("n", Pins(pins["cmpdm_n"])),
-             IOStandard("LVDS25"), Misc("PULL_MODE=NONE"), Misc("DIFF_RESISTOR=OFF"), V),
+             IOStandard("LVDS25"), Misc("PULL_MODE=NONE"), *off("cmpdm_p"), V),
             ("usb_softphy_term", 0,
              Subsignal("dp", Pins(pins["term_dp"])), Subsignal("dn", Pins(pins["term_dn"])),
              IOStandard("LVCMOS33"), Misc("PULL_MODE=NONE"), Misc("DRIVE=8"), V),
