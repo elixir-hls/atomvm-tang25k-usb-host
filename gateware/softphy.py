@@ -8,8 +8,8 @@ Line (per D+ / D-): the pin through 100R to the line (dx_p / dx_n, an LVCMOS33D 
 the differential receiver), a comparator pair (LVDS25) against VREF (cmpdp: D+ / VREF, cmpdm: VREF / D-,
 the latter inverted in the RTL), and a 36R termination to ground switched by a pin (term_dp / term_dn).
 VBUS comes from the board, no pull-up (a host). Each pair must be a differential pair of the FPGA (P / N, as
-DX_P / DX_N, CMP*_P / CMP*_N) in a 3.3 V bank: Dock J6 by default; J4 has the same pairs at the same PMOD
-positions (DX in bank 7, the rest in bank 6). A bank with an on-chip differential termination gets it
+DX_P / DX_N, CMP*_P / CMP*_N) in a 3.3 V bank: Dock J4 by default (DX in bank 7, the rest in bank 6);
+J6 has the same pairs at the same PMOD positions (all in bank 1), SOFT_PINS_J6. A bank with an on-chip differential termination gets it
 switched off (DIFF_RESISTOR=OFF); banks 2, 6 and 10 have none (and Gowin refuses the attribute there).
 
 Clocks: the board's 50 MHz (ClockSignal("por")) -> PLL 60 MHz -> PLL 960 / 480 MHz -> the PHY's pclk
@@ -36,12 +36,19 @@ SOURCES = ["usb_pkg.sv", "usb_phy_rx.sv", "usb_phy_tx.sv", "usb_phy.sv", "bit_ge
 NO_DIFF_RESISTOR = set("""G1 G2 J1 J2 J4 K1 K2 K4 L1 L2 L3 L4 A10 A11 B10 B11 C10 C11 D10 D11 E10 E11
                           A2 A3 B1 C1""".split())
 
-# balls of Dock J6 (the soft PHY's PMOD board)
+# balls of Dock J4 (the soft PHY's PMOD board; the display keeps J6, its default)
 SOFT_PINS = {
-    "dx_p": "F5", "dx_n": "G5",           # J6 1 / 7, through 100R to D+ / D-
-    "cmpdp_p": "G7", "cmpdp_n": "G8",     # D+ / VREF
-    "cmpdm_p": "H5", "cmpdm_n": "J5",     # VREF / D-
-    "term_dp": "H8", "term_dn": "H7",     # 36R terminations
+    "dx_p": "G11", "dx_n": "G10",         # PMOD 1 / 7, through 100R to D+ / D-
+    "cmpdp_p": "D11", "cmpdp_n": "D10",   # PMOD 2 / 8: D+ / VREF
+    "cmpdm_p": "C11", "cmpdm_n": "C10",   # PMOD 4 / 10: VREF / D-
+    "term_dp": "B11", "term_dn": "B10",   # PMOD 3 / 9: 36R terminations
+}
+# the same board on Dock J6 (pins: in the application's options)
+SOFT_PINS_J6 = {
+    "dx_p": "F5", "dx_n": "G5",
+    "cmpdp_p": "G7", "cmpdp_n": "G8",
+    "cmpdm_p": "H5", "cmpdm_n": "J5",
+    "term_dp": "H8", "term_dn": "H7",
 }
 
 

@@ -12,11 +12,11 @@ src/usb/ (ULPI registers, bus reset and the HS handshake, transactions, enumerat
 PHY (configure, option phy):
   "usb3300" (default): a USB3300 module on PMOD J4 / J5 of the Sipeed Tang Primer 25K Dock (PINS, as
              in usb-rtl-sdr-tang25k). The PHY's RESET may be left unconnected (the module pulls it down).
-  "soft"   : the soft PHY (softphy.py, rtl/softphy/) on Dock J6 (softphy.SOFT_PINS), through the UTMI
+  "soft"   : the soft PHY (softphy.py, rtl/softphy/) on Dock J4 (softphy.SOFT_PINS; J6: SOFT_PINS_J6), through the UTMI
              (USBHost link "utmi"). The C side is the same for both.
 An application moves the pins with pins: over the chosen PHY's names, e.g.
   use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0"]}]
-  use EHLS, blocks: [{EHLS.USBHost, phy: "soft", pins: [dx_p: "F5", dx_n: "G5"]}]
+  use EHLS, blocks: [{EHLS.USBHost, phy: "soft", pins: [dx_p: "F5", dx_n: "G5", ...]}]   # the board on J6
 Another PHY with a UTMI: its package calls add_host(soc, utmi, link="utmi") before the blocks here.
 """
 from litex.build.generic_platform import IOStandard, Pins, Subsignal
@@ -41,7 +41,7 @@ PINS = {
     "stp":  "j4:0",                                      # J4-11 G11
     "rst":  "j5:3",                                      # J5-5  L5
 }
-# phy "soft": the soft PHY's balls (default Dock J6, see softphy.py)
+# phy "soft": the soft PHY's balls (default Dock J4, see softphy.py)
 SOFT_PINS = dict(softphy.SOFT_PINS)
 
 
