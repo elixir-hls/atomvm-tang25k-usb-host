@@ -1,6 +1,6 @@
 # atomvm-tang25k-usb-host
 
-A USB 2.0 high-speed host on a USB3300 ULPI PHY for
+A USB 2.0 high-speed host on a USB3300 ULPI PHY, or on a soft PHY with no PHY chip, for
 [atomvm-tang25k-hls](https://github.com/elixir-hls/atomvm-tang25k-hls) (with [elixir-hls](https://github.com/elixir-hls/elixir-hls)): a block
 package (`EHLS.Blocks`) whose bulk IN engine feeds a pipeline directly, so a device's data
 stream never passes through the CPU.
@@ -64,26 +64,53 @@ Other pins: `use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0", ...]}]`. The 
 be left unconnected (USB3300 modules pull it down); a RESET wire picking up a neighbouring
 signal knocks the PHY out.
 
-## A PHY in the FPGA (UTMI)
+## The soft PHY (no PHY chip)
 
-In place of the USB3300 the host also runs on a PHY with a UTMI inside the FPGA (a soft PHY):
-`utmi_host_link.v` takes `ulpi_link`'s place with the same ports towards the host, and answers
-the ULPI register accesses of src/ as a USB3300 does (ID 0424:0004), so the C library and the
-blocks stay the same. The PHY's package makes the host before the blocks use it:
+`{EHLS.USBHost, phy: "soft"}` runs the host on a USB 2.0 HS PHY inside the FPGA: Dock J4, a few
+resistors and two LVDS input pairs used as comparators, 4x oversampling at 960 MHz
+(gateware/softphy.py, gateware/rtl/softphy/, after [ciniml/fpga_samples](https://github.com/ciniml/fpga_samples)'
+`UsbPhy`). The link is `utmi_host_link.v` on the PHY's UTMI; it answers the ULPI register accesses
+of src/ as a USB3300 does (ID 0424:0004), so the C library and the blocks are the same.
 
-```python
-import usbh, hls_usb_host
-
-utmi = usbh.UTMI()       # the PHY drives clk (60 MHz) and the signals into the link
-# ... the PHY, connected to utmi ...
-hls_usb_host.add_host(soc, utmi, link="utmi")
+```elixir
+use EHLS, blocks: [{EHLS.USBHost, phy: "soft"}]
 ```
 
-There are no pads then: the PHY's design constrains its 60 MHz clock, and the host adds no
-timing constraints of its own.
+The PMOD board's pins (FPGA balls; each pair a differential pair of the FPGA, in 3.3 V banks).
+Default J4; the same board fits J6 at the same positions, with `pins:`:
+
+| PMOD | J4 (default) | J6 | Signal | I/O | On the board |
+|---|---|---|---|---|---|
+| 1 / 7 | G11 / G10 | F5 / G5 | `dx_p` / `dx_n`: D+ / D-, transmit and receive | LVCMOS33D | 100R in series |
+| 2 / 8 | D11 / D10 | G7 / G8 | `cmpdp_p` / `cmpdp_n`: D+ / VREF | LVDS25 in | D+ direct, VREF |
+| 4 / 10 | C11 / C10 | H5 / J5 | `cmpdm_p` / `cmpdm_n`: VREF / D- (inverted in the RTL) | LVDS25 in | VREF, D- direct |
+| 3 / 9 | B11 / B10 | H8 / H7 | `term_dp` / `term_dn`: HS termination | LVCMOS33 | 36R to D+ / D- |
+
+```elixir
+# the board on J6
+{EHLS.USBHost, phy: "soft", pins: [dx_p: "F5", dx_n: "G5", cmpdp_p: "G7", cmpdp_n: "G8",
+                                   term_dp: "H8", term_dn: "H7", cmpdm_p: "H5", cmpdm_n: "J5"]}
+```
+
+On the board besides: VREF ≈ 130 mV (1.8k / 75R from 3.3 V, 1 µF + 0.1 µF), 15k pull-downs on
+D+ / D- (the host's), ESD protection with low capacitance, and VBUS 5 V for the device (from the
+Dock's 5 V, with a fuse; a PMOD has only 3.3 V).
+
+The PHY's clocks are `usbphy_pclk` (120 MHz) and `usbphy_clk60` (60 MHz, the host's link clock) in
+the timing report; they are constrained by the package. Their margin moves with the placement
+(the FM radio: +0.6% to +6.7% on usbphy_pclk), so an application usually accepts it in its
+hls.env: `export EHLS_MARGIN_WAIVE='usbphy_pclk,usbphy_clk60'` (they still have to meet the
+constraint). With the PHY on J4 the RPi display keeps J6 (its default) and I2S J5; the
+pins of the blocks are the application's to set, and pins used twice stop the build.
+
+Another PHY with a UTMI: its package makes the host before the blocks use it,
+`hls_usb_host.add_host(soc, utmi, link="utmi")` with a `usbh.UTMI()` record it drives (the clock
+and the signals into the link), and constrains its own clock.
 
 From usb-rtl-sdr-tang25k and usb-rtl-sdr-tv.
 
 ## License
 
-Apache-2.0 (see [LICENSE](LICENSE)).
+Apache-2.0 (see [LICENSE](LICENSE)), except the files from ciniml/fpga_samples in
+gateware/rtl/softphy/ (marked in each file and in its README): Boost Software License 1.0
+(gateware/rtl/softphy/LICENSE_1_0.txt).
