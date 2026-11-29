@@ -1,6 +1,6 @@
 """
-USB 2.0 high-speed host on a USB3300 ULPI PHY for elixir-hls / atomvm-tang25k-hls (EHLS.USBHost on the
-Elixir side, EHLS.Blocks):
+USB 2.0 high-speed host for elixir-hls / atomvm-tang25k-hls (EHLS.USBHost on the Elixir side,
+EHLS.Blocks), on a USB3300 ULPI PHY or on the soft PHY in the FPGA (option phy):
 
   usb_bulk_in  source: the payload bytes of a continuous bulk IN (the endpoint and device
                address set by the CPU, bulk_ctrl), one byte per word
@@ -9,12 +9,15 @@ Elixir side, EHLS.Blocks):
 Both share one host per SoC (soc.usbh, CSRs usbh_*, packet buffers usbh_buf); the C side is
 src/usb/ (ULPI registers, bus reset and the HS handshake, transactions, enumeration, hubs).
 
-A PHY in the FPGA (a soft PHY with a UTMI) takes the USB3300's place through add_host(soc, utmi,
-link="utmi"), called by the PHY's package before the blocks here; the C side stays the same.
-
-Default pins: PMOD J4 / J5 of the Sipeed Tang Primer 25K Dock, as in usb-rtl-sdr-tang25k;
-an application moves them with use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0", ...]}]
-(configure). The PHY's RESET may be left unconnected (the PHY module pulls it down).
+PHY (configure, option phy):
+  "usb3300" (default): a USB3300 module on PMOD J4 / J5 of the Sipeed Tang Primer 25K Dock (PINS, as
+             in usb-rtl-sdr-tang25k). The PHY's RESET may be left unconnected (the module pulls it down).
+  "soft"   : the soft PHY (softphy.py, rtl/softphy/) on Dock J4 (softphy.SOFT_PINS; J6: SOFT_PINS_J6), through the UTMI
+             (USBHost link "utmi"). The C side is the same for both.
+An application moves the pins with pins: over the chosen PHY's names, e.g.
+  use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0"]}]
+  use EHLS, blocks: [{EHLS.USBHost, phy: "soft", pins: [dx_p: "F5", dx_n: "G5", ...]}]   # the board on J6
+Another PHY with a UTMI: its package calls add_host(soc, utmi, link="utmi") before the blocks here.
 """
 from litex.build.generic_platform import IOStandard, Pins, Subsignal
 from litex.gen import LiteXModule
@@ -22,6 +25,10 @@ from litex.soc.integration.soc import SoCRegion
 from litex.soc.interconnect import stream
 
 from usbh import USBHost
+import softphy
+
+PHYS = ("usb3300", "soft")
+PHY = "usb3300"
 
 # signal -> LiteX connector pins (Dock: J4 / J5; the timing-critical ones in one bank,
 # CLK = C11 GCLKT_13)
@@ -34,23 +41,32 @@ PINS = {
     "stp":  "j4:0",                                      # J4-11 G11
     "rst":  "j5:3",                                      # J5-5  L5
 }
+# phy "soft": the soft PHY's balls (default Dock J4, see softphy.py)
+SOFT_PINS = dict(softphy.SOFT_PINS)
 
 
 def configure(options):
-    """options: {"pins": {signal: pins}} over PINS."""
-    for k, v in options.items():
-        if k != "pins":
-            raise SystemExit(f"hls_usb_host: unknown option {k}")
-        for sig, pins in v.items():
-            if sig not in PINS:
-                raise SystemExit(f"hls_usb_host: unknown pin {sig} (one of {', '.join(PINS)})")
-            PINS[sig] = pins
+    """options: {"phy": "usb3300" | "soft", "pins": {signal: pins}} (pins over the PHY's names:
+    PINS, or softphy.SOFT_PINS for the soft PHY)."""
+    global PHY
+    for k in options:
+        if k not in ("phy", "pins"):
+            raise SystemExit(f"hls_usb_host: unknown option {k} (phy, pins)")
+    PHY = options.get("phy", PHY)
+    if PHY not in PHYS:
+        raise SystemExit(f"hls_usb_host: phy is one of {', '.join(PHYS)}, not {PHY!r}")
+    table = SOFT_PINS if PHY == "soft" else PINS
+    for sig, pins in options.get("pins", {}).items():
+        if sig not in table:
+            raise SystemExit(f"hls_usb_host: unknown pin {sig} for phy {PHY} (one of {', '.join(table)})")
+        table[sig] = pins
+
 
 
 def add_host(soc, pads, link="ulpi"):
     """Make the SoC's USB host on a given PHY: pads = the ULPI pads (link "ulpi") or a
-    usbh.UTMI record (link "utmi", a PHY in the FPGA). A PHY package calls this before the
-    first host(soc); without it, host(soc) makes the host on the USB3300 at PINS."""
+    usbh.UTMI record (link "utmi", a PHY in the FPGA). Another PHY's package calls this before
+    the first host(soc); without it, host(soc) makes the host on the PHY chosen in configure."""
     if hasattr(soc, "usbh"):
         raise SystemExit("hls_usb_host: the SoC has a USB host already")
     soc.usbh = USBHost(soc.platform, pads, soc.sys_clk_freq, link=link)
@@ -60,9 +76,13 @@ def add_host(soc, pads, link="ulpi"):
 
 
 def host(soc):
-    """The SoC's USB host (made on first use, on the USB3300 at PINS unless add_host came first)."""
+    """The SoC's USB host (made on first use, on the PHY chosen in configure unless add_host came
+    first)."""
     if not hasattr(soc, "usbh"):
         platform = soc.platform
+        if PHY == "soft":
+            soc.usbh_phy = softphy.SoftPHY(platform, SOFT_PINS)
+            return add_host(soc, soc.usbh_phy.utmi, link="utmi")
         platform.add_extension([
             ("ulpi", 0, *[Subsignal(s, Pins(PINS[s])) for s in
                           ("clk", "data", "dir", "nxt", "stp", "rst")], IOStandard("LVCMOS33")),
