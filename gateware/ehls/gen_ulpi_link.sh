@@ -20,7 +20,7 @@ elixir -pa "$T/ebin" -pa "$EBIN" -e '
   ports = EHLS.USBHost.ULPILink.Ports.ports()
   IO.puts(JSON.encode!(%{inputs: Map.new(ports[:inputs]), outputs: Map.new(ports[:outputs])}))' > "$T/ports.json"
 for f in "$T"/out/*.comb.mlir; do
-  sh "$ELIXIR_HLS/priv/compile_comb.sh" "$f" "${f%.mlir}.sv"
+  bash "$ELIXIR_HLS/priv/compile_comb.sh" "$f" "${f%.mlir}.sv"
 done
 PYTHONPATH="$ELIXIR_HLS/priv/backend/litex${PYTHONPATH:+:$PYTHONPATH}" \
   python3 "$HERE/gen_ulpi_link.py" "$T/out" "$T/ports.json" "$HERE/../rtl/usb/ulpi_link_ehls.v"

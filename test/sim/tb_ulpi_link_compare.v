@@ -1,9 +1,13 @@
 // tb_ulpi_link_compare.v: ulpi_link.v (hand-written) and ulpi_link_ehls.v (generated from
 // gateware/ehls/ulpi_link.ex) side by side on the same random inputs; every output compared in every
-// cycle before each rising edge (the combinational ones, data_oe and tx_ack, with the raw DIR / NXT of
-// that cycle), from the third cycle after reset: the EHLS link resets all its registers, while the
-// hand-written one keeps sampling the pads (dir_q, nxt_q, data_q) and the receive side through reset, so
-// the two differ in the first cycles (drive_en is 0 then: neither drives the bus).
+// cycle out of reset, before each rising edge (the combinational ones, data_oe and tx_ack, with the raw
+// DIR / NXT of that cycle).
+//
+// Both keep the pad registers (dir_q, dir_qq, nxt_q, data_q) sampling through reset. Resets of 1..4 cycles
+// come between regimes with the bus still moving, and a directed one where the PHY turns the bus around
+// (DIR and NXT) in the last clock of the reset. After a reset in the middle, the outputs the hand-written
+// link keeps through reset and the EHLS one clears are compared where they mean something: rx_data with
+// rx_valid, reg_rdata when a read is done, rxcmd once an RX CMD came after the reset, dbg without its counters.
 //
 // The inputs change in regimes of 64..1023 cycles, each with its own odds for DIR (sticky, so that the PHY
 // holds the bus for a while), NXT, register requests and packets, so that every state and its exits are
@@ -45,10 +49,6 @@ module tb_ulpi_link_compare;
         .rxcmd(b_rxcmd), .rx_active(b_rx_active), .rx_data(b_rx_data),
         .rx_valid(b_rx_valid), .rx_end(b_rx_end), .rx_err(b_rx_err), .dbg(b_dbg));
 
-    wire [104:0] out_a = {a_data_o, a_data_oe, a_stp_o, a_reg_done, a_reg_rdata, a_tx_ack, a_tx_done,
-        a_tx_abort, a_rxcmd, a_rx_active, a_rx_data, a_rx_valid, a_rx_end, a_rx_err, a_dbg, 32'd0};
-    wire [104:0] out_b = {b_data_o, b_data_oe, b_stp_o, b_reg_done, b_reg_rdata, b_tx_ack, b_tx_done,
-        b_tx_abort, b_rxcmd, b_rx_active, b_rx_data, b_rx_valid, b_rx_end, b_rx_err, b_dbg, 32'd0};
 
     // coverage, from the hand-written link's registers
     integer in_state[0:7];
@@ -57,7 +57,20 @@ module tb_ulpi_link_compare;
     integer i, cycles, regime;
     integer p_dir_flip, p_nxt, p_req, p_tx, mismatches = 0;
     integer seed = 1;
-    integer settle = 0;
+    integer resets = 0, ends_a, ends_b;
+    reg randomize = 1, mid_reset = 0, rxcmd_fresh = 1;
+
+    // every output; with mid_reset, what the hand-written link keeps through reset only where it is meant
+    wire keep = !mid_reset;
+    wire [57:0] cmp_a = {a_data_o, a_data_oe, a_stp_o, a_reg_done,
+        (keep || (a_reg_done && !a.reg_pend_we)) ? a_reg_rdata : 8'd0, a_tx_ack, a_tx_done, a_tx_abort,
+        (keep || rxcmd_fresh) ? a_rxcmd : 8'd0, a_rx_active, (keep || a_rx_valid) ? a_rx_data : 8'd0,
+        a_rx_valid, a_rx_end, a_rx_err, a_dbg[15:8], keep ? a_dbg[7:0] : 8'd0};
+    wire [57:0] cmp_b = {b_data_o, b_data_oe, b_stp_o, b_reg_done,
+        (keep || (a_reg_done && !a.reg_pend_we)) ? b_reg_rdata : 8'd0, b_tx_ack, b_tx_done, b_tx_abort,
+        (keep || rxcmd_fresh) ? b_rxcmd : 8'd0, b_rx_active, (keep || b_rx_valid) ? b_rx_data : 8'd0,
+        b_rx_valid, b_rx_end, b_rx_err, b_dbg[15:8], keep ? b_dbg[7:0] : 8'd0};
+    always @(posedge clk) if (rst) rxcmd_fresh <= 0; else if (a_rxcmd_valid) rxcmd_fresh <= 1;
 
     always @(posedge clk) if (!rst) begin
         in_state[a.st] = in_state[a.st] + 1;
@@ -77,15 +90,15 @@ module tb_ulpi_link_compare;
     task tick;
         begin
             #8;
-            if (rst) settle = 0;
-            else if (settle < 3) settle = settle + 1;
-            else if (out_a !== out_b) begin
+            if (!rst && cmp_a !== cmp_b) begin
                 mismatches = mismatches + 1;
                 if (mismatches <= 10)
-                    $display("MISMATCH at %0t (st %0d): hand %h ehls %h", $time, a.st, out_a, out_b);
+                    $display("MISMATCH at %0t (st %0d, after %0d resets): hand %h ehls %h",
+                             $time, a.st, resets, cmp_a, cmp_b);
             end
             clk = 1; #1;
             // the inputs change after the edge
+            if (randomize) begin
             if ($unsigned($random(seed)) % 1024 < p_dir_flip) dir_i = ~dir_i;
             nxt_i = $unsigned($random(seed)) % 100 < p_nxt;
             data_i = $random(seed);
@@ -96,6 +109,7 @@ module tb_ulpi_link_compare;
             tx_valid = $unsigned($random(seed)) % 100 < p_tx;
             tx_data = $random(seed);
             tx_last = $unsigned($random(seed)) % 4 == 0;
+            end
             #1; clk = 0;
         end
     endtask
@@ -103,8 +117,29 @@ module tb_ulpi_link_compare;
     initial begin
         for (i = 0; i < 8; i = i + 1) in_state[i] = 0;
         p_dir_flip = 20; p_nxt = 50; p_req = 2; p_tx = 30;
-        repeat (4) tick;
+        // directed: the PHY turns the bus around (DIR with NXT) in the last clock of the reset, sends
+        // three bytes and gives the bus back; both links see the packet (rx_active, rx_end)
+        randomize = 0;
+        dir_i = 0; nxt_i = 0;
+        repeat (3) tick;
+        dir_i = 1; nxt_i = 1;         // in the last cycle of the reset
+        tick;
         rst = 0;
+        data_i = 8'hA5;
+        repeat (3) tick;
+        if (a_rx_active !== 1 || b_rx_active !== 1)
+            $display("FAIL: turnaround at reset release missed (hand %b ehls %b)", a_rx_active, b_rx_active);
+        dir_i = 0; nxt_i = 0;
+        ends_a = 0; ends_b = 0;
+        repeat (4) begin
+            tick;
+            ends_a = ends_a + a_rx_end;
+            ends_b = ends_b + b_rx_end;
+        end
+        if (ends_a != 1 || ends_b != 1)
+            $display("FAIL: rx_end after the release: hand %0d ehls %0d", ends_a, ends_b);
+        repeat (20) tick;
+        randomize = 1;
         cycles = 0;
         while (cycles < 600000) begin
             regime = 64 + $unsigned($random(seed)) % 960;
@@ -125,6 +160,13 @@ module tb_ulpi_link_compare;
             endcase
             p_req = $unsigned($random(seed)) % 4;
             p_tx = $unsigned($random(seed)) % 60;
+            if ($unsigned($random(seed)) % 4 == 0) begin
+                rst = 1;              // a reset with the bus moving
+                repeat (1 + $unsigned($random(seed)) % 4) tick;
+                rst = 0;
+                mid_reset = 1;
+                resets = resets + 1;
+            end
             repeat (regime) tick;
             cycles = cycles + regime;
         end
@@ -132,8 +174,8 @@ module tb_ulpi_link_compare;
                  in_state[0], in_state[1], in_state[2], in_state[3], in_state[4], in_state[5]);
         $display("reg writes %0d reads %0d, cmd retries %0d, rd timeouts %0d aborts %0d",
                  reg_writes, reg_reads, cmd_retries, rd_timeouts, rd_aborts);
-        $display("tx done %0d abort %0d (timeouts %0d), rx bytes %0d ends %0d err cycles %0d",
-                 tx_dones, tx_aborts, pkt_timeouts, rx_bytes, rx_ends, rx_errs);
+        $display("tx done %0d abort %0d (timeouts %0d), rx bytes %0d ends %0d err cycles %0d, resets %0d",
+                 tx_dones, tx_aborts, pkt_timeouts, rx_bytes, rx_ends, rx_errs, resets);
         if (mismatches != 0)
             $display("FAIL: %0d cycles differ", mismatches);
         else if (in_state[0] == 0 || in_state[1] == 0 || in_state[2] == 0 || in_state[3] == 0 ||

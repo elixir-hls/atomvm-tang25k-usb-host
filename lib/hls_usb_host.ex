@@ -16,8 +16,8 @@ defmodule EHLS.USBHost do
   blocks are the same for both PHYs.
 
   `ulpi_link: "ehls"` (USB3300 only) takes the link generated from gateware/ehls/ulpi_link.ex
-  (gateware/rtl/usb/ulpi_link_ehls.v) instead of the hand-written ulpi_link.v; the two are the same
-  cycle for cycle from the third cycle after reset (test/sim/run.sh).
+  (gateware/rtl/usb/ulpi_link_ehls.v) instead of the hand-written ulpi_link.v; test/sim/run.sh compares
+  the two cycle by cycle.
 
     * `usb_bulk_in()`: source, the payload of a continuous bulk IN, one byte per word (a
       device driver, e.g. atomvm-tang25k-rtlsdr, sets up the device and starts the engine);

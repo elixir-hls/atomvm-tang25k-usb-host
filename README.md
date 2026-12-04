@@ -84,9 +84,12 @@ ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh gateware/ehls/gen_ul
 sh test/sim/run.sh
 ```
 
-`test/sim/run.sh` runs both links side by side on random bus traffic and compares every output in
-every cycle from the third cycle after reset (the elixir-hls link resets all its registers; the
-hand-written one keeps sampling the pads through reset).
+`test/sim/run.sh` runs both links side by side on random bus traffic, with resets in between, and
+compares every output in every cycle. Both keep their pad registers sampling through reset
+(`reg(:ulpi, reset: false)`). What differs is what a reset clears besides: the elixir-hls link clears
+all its other registers, while the hand-written one keeps some through it (the last RX CMD and read
+value, the debug counters); the comparison takes those where they are meant (`rx_data` with
+`rx_valid`, the read value when a read is done, `rxcmd` once a new RX CMD came).
 
 ## The soft PHY (no PHY chip)
 

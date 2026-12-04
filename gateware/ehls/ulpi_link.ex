@@ -1,15 +1,17 @@
 defmodule EHLS.USBHost.ULPILink do
   @moduledoc """
   The ULPI link layer for the USB3300 in elixir-hls: everything on the PHY's 60 MHz CLKOUT
-  (`clock_domain(:ulpi)`), one clocked `transform` whose state is the link's registers. Generated into
-  `gateware/rtl/usb/ulpi_link_ehls.v` (gen_ulpi_link.sh), the same ports as `ulpi_link.v`, which it replaces
-  cycle for cycle (test/sim/ulpi_link_compare.py).
+  (`clock_domain(:ulpi)`): the pad registers, then one clocked `transform` whose state is the link's other
+  registers. Generated into `gateware/rtl/usb/ulpi_link_ehls.v` (gen_ulpi_link.sh) with the ports of
+  `ulpi_link.v`; test/sim/tb_ulpi_link_compare.v compares the two cycle by cycle.
 
   All bus timing is relative to the rising edge (USB3300 DS Table 6.2: PHY input setup 5.0 ns / hold 0 ns,
   PHY output delay 2.0-5.0 ns):
 
-    * DATA in, DIR and NXT are registered once at the pad (`data_q`, `dir_q`, `nxt_q`): they describe the
-      same bus cycle, and the receive side and the register read use them;
+    * DATA in, DIR and NXT are registered once at the pad (`data_q`, `dir_q`, `nxt_q`, and `dir_qq` after
+      `dir_q`): they describe the same bus cycle, and the receive side and the register read use them.
+      They are outside the reset (`reg(:ulpi, reset: false)`): the first clock out of reset already sees a
+      turnaround the PHY made in the last clock of the reset;
     * DATA out and STP are registers of the state (`data_o`, `stp`), output as they are: IOB output
       registers;
     * the transmit byte advance uses the raw NXT: when the PHY shows NXT at an edge, the byte on the bus in
@@ -223,22 +225,22 @@ defmodule EHLS.USBHost.ULPILink do
   end
 
   # ---- the link ----
-  # input:  {{dir, nxt, data}, {reg_req, reg_we, reg_addr, reg_wdata}, {tx_valid, tx_data, tx_last}}
-  # state:  {pads, t, pulses, reg, r}
-  #   pads   = {data_q, dir_q, nxt_q, dir_qq}
+  # input:  {{dir, nxt, data}, {data_q, dir_q, nxt_q, dir_qq}, {reg_req, reg_we, reg_addr, reg_wdata},
+  #          {tx_valid, tx_data, tx_last}}: the pads raw and registered
+  # state:  {t, pulses, reg, r}
   #   pulses = {stp, reg_done, tx_done, tx_abort}
   #   reg    = {reg_pend, we, addr, wdata, rdata}: the pending register access, kept until done so that an
   #            interrupted one is retried
   # output: {data_o, data_oe, stp, reg_done, reg_rdata, tx_ack, tx_done, tx_abort,
   #          rxcmd, rx_active, rx_data, rx_valid, rx_end, rx_err, dbg}
-  defhls link({{dir, nxt, data}, {reg_req, reg_we, reg_addr, reg_wdata}, {tx_valid, tx_data, tx_last}} ::
-                {{u1, u1, u8}, {u1, u1, u6, u8}, {u1, u8, u1}},
-              {{data_q, dir_q, nxt_q, dir_qq}, t, {stp, reg_done, tx_done, tx_abort},
-               {pend, we, addr, wdata, rdata}, r} ::
-                {{u8, u1, u1, u1}, {u3, u1, u8, u1, u8, u1, u5, u1}, {u1, u1, u1, u1},
+  defhls link({{dir, nxt, _data}, {data_q, dir_q, nxt_q, dir_qq}, {reg_req, reg_we, reg_addr, reg_wdata},
+               {tx_valid, tx_data, tx_last}} ::
+                {{u1, u1, u8}, {u8, u1, u1, u1}, {u1, u1, u6, u8}, {u1, u8, u1}},
+              {t, {stp, reg_done, tx_done, tx_abort}, {pend, we, addr, wdata, rdata}, r} ::
+                {{u3, u1, u8, u1, u8, u1, u5, u1}, {u1, u1, u1, u1},
                  {u1, u1, u6, u8, u8}, {u8, u1, u8, u1, u1, u1, u1, u7}}) ::
           {{u8, u1, u1, u1, u8, u1, u1, u1, u8, u1, u8, u1, u1, u1, u16},
-           {{u8, u1, u1, u1}, {u3, u1, u8, u1, u8, u1, u5, u1}, {u1, u1, u1, u1},
+           {{u3, u1, u8, u1, u8, u1, u5, u1}, {u1, u1, u1, u1},
             {u1, u1, u6, u8, u8}, {u8, u1, u8, u1, u1, u1, u1, u7}}} do
     {st, drive_en, data_o, pkt_last, pkt_wait, rd_turn, wait_cnt, wr_nxt2} = t
     {rxcmd, rx_active, rx_data, rx_valid, rx_end, rx_err, _rx_active_d, rx_pkts} = r
@@ -280,18 +282,26 @@ defmodule EHLS.USBHost.ULPILink do
 
     {{data_o, data_oe, stp, reg_done, rdata, tx_ack, tx_done, tx_abort,
       rxcmd, rx_active, rx_data, rx_valid, rx_end, rx_err, dbg},
-     {{data, dir, nxt, dir_q}, t2, pulses, reg2, r2}}
+     {t2, pulses, reg2, r2}}
   end
 
   definstance ulpi_link, on: :fpga do
     clock_domain(:ulpi, clock: :clk, reset: :rst)
 
-    {{input(:dir_i, clock: :ulpi), input(:nxt_i, clock: :ulpi), input(:data_i, clock: :ulpi)},
+    dir = input(:dir_i, clock: :ulpi)
+    nxt = input(:nxt_i, clock: :ulpi)
+    data = input(:data_i, clock: :ulpi)
+    # the pad registers, outside the reset (the PHY drives the bus at power-on: DIR high)
+    dir_q = dir |> reg(:ulpi, initial: 1, reset: false)
+    pads_q = {data |> reg(:ulpi, initial: 0, reset: false), dir_q, nxt |> reg(:ulpi, initial: 0, reset: false),
+              dir_q |> reg(:ulpi, initial: 1, reset: false)}
+
+    {{dir, nxt, data}, pads_q,
      {input(:reg_req, clock: :ulpi), input(:reg_we, clock: :ulpi), input(:reg_addr, clock: :ulpi),
       input(:reg_wdata, clock: :ulpi)},
      {input(:tx_valid, clock: :ulpi), input(:tx_data, clock: :ulpi), input(:tx_last, clock: :ulpi)}}
     |> to_clocked(:ulpi)
-    |> transform({{0, 1, 0, 1}, 0, 0, 0, 0}, &link/2, output: :comb)
+    |> transform({0, 0, 0, 0}, &link/2, output: :comb)
     |> output([:data_o, :data_oe, :stp_o, :reg_done, :reg_rdata, :tx_ack, :tx_done, :tx_abort,
                :rxcmd, :rx_active, :rx_data, :rx_valid, :rx_end, :rx_err, :dbg])
   end
