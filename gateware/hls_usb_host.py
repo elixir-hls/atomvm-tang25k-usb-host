@@ -17,6 +17,9 @@ PHY (configure, option phy):
 An application moves the pins with pins: over the chosen PHY's names, e.g.
   use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0"]}]
   use EHLS, blocks: [{EHLS.USBHost, phy: "soft", pins: [dx_p: "F5", dx_n: "G5", ...]}]   # the board on J6
+The USB3300's link can be the one written in elixir-hls (ehls/ulpi_link.ex, generated into
+rtl/usb/ulpi_link_ehls.v):
+  use EHLS, blocks: [{EHLS.USBHost, ulpi_link: "ehls"}]
 Another PHY with a UTMI: its package calls add_host(soc, utmi, link="utmi") before the blocks here.
 """
 from litex.build.generic_platform import IOStandard, Pins, Subsignal
@@ -24,11 +27,14 @@ from litex.gen import LiteXModule
 from litex.soc.integration.soc import SoCRegion
 from litex.soc.interconnect import stream
 
-from usbh import USBHost
+from usbh import USBHost, ULPI_RTLS
 import softphy
 
 PHYS = ("usb3300", "soft")
 PHY = "usb3300"
+# the ULPI link's RTL (usbh.ULPI_RTLS): "verilog" (rtl/usb/ulpi_link.v) or "ehls" (generated from
+# ehls/ulpi_link.ex); only for phy "usb3300"
+ULPI_RTL = "verilog"
 
 # signal -> LiteX connector pins (Dock: J4 / J5; the timing-critical ones in one bank,
 # CLK = C11 GCLKT_13)
@@ -46,15 +52,20 @@ SOFT_PINS = dict(softphy.SOFT_PINS)
 
 
 def configure(options):
-    """options: {"phy": "usb3300" | "soft", "pins": {signal: pins}} (pins over the PHY's names:
-    PINS, or softphy.SOFT_PINS for the soft PHY)."""
-    global PHY
+    """options: {"phy": "usb3300" | "soft", "pins": {signal: pins}, "ulpi_link": "verilog" | "ehls"}
+    (pins over the PHY's names: PINS, or softphy.SOFT_PINS for the soft PHY)."""
+    global PHY, ULPI_RTL
     for k in options:
-        if k not in ("phy", "pins"):
-            raise SystemExit(f"hls_usb_host: unknown option {k} (phy, pins)")
+        if k not in ("phy", "pins", "ulpi_link"):
+            raise SystemExit(f"hls_usb_host: unknown option {k} (phy, pins, ulpi_link)")
     PHY = options.get("phy", PHY)
     if PHY not in PHYS:
         raise SystemExit(f"hls_usb_host: phy is one of {', '.join(PHYS)}, not {PHY!r}")
+    if PHY == "soft" and "ulpi_link" in options:
+        raise SystemExit("hls_usb_host: ulpi_link is for phy usb3300 (the soft PHY has a UTMI)")
+    ULPI_RTL = options.get("ulpi_link", ULPI_RTL)
+    if ULPI_RTL not in ULPI_RTLS:
+        raise SystemExit(f"hls_usb_host: ulpi_link is one of {', '.join(ULPI_RTLS)}, not {ULPI_RTL!r}")
     table = SOFT_PINS if PHY == "soft" else PINS
     for sig, pins in options.get("pins", {}).items():
         if sig not in table:
@@ -69,7 +80,7 @@ def add_host(soc, pads, link="ulpi"):
     the first host(soc); without it, host(soc) makes the host on the PHY chosen in configure."""
     if hasattr(soc, "usbh"):
         raise SystemExit("hls_usb_host: the SoC has a USB host already")
-    soc.usbh = USBHost(soc.platform, pads, soc.sys_clk_freq, link=link)
+    soc.usbh = USBHost(soc.platform, pads, soc.sys_clk_freq, link=link, ulpi_rtl=ULPI_RTL)
     soc.bus.add_slave("usbh_buf", soc.usbh.bus,
                       SoCRegion(origin=0x90000000, size=0x1000, cached=False))
     return soc.usbh

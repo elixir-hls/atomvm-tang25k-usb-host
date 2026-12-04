@@ -2,6 +2,8 @@
 # The host's simulations (iverilog 12): sh test/sim/run.sh
 #   tb_utmi_regs.v : utmi_host_link's registers
 #   tb_host_utmi.sv: utmi_host_link on UsbPhy against UsbDevice on UsbPhy, attach to GET_DESCRIPTOR
+#   tb_ulpi_link_compare.v: ulpi_link.v and ulpi_link_ehls.v (from gateware/ehls/ulpi_link.ex) on the same
+#                     random bus traffic, every output in every cycle (about a minute)
 # iverilog 12 coerces `input var logic` ports driven by another module to inout (two drivers) and does not
 # take `case ... inside`, so the SystemVerilog sources are compiled from a temporary copy without them.
 set -e
@@ -19,5 +21,8 @@ iverilog -g2012 -o $T/host.vvp -s tb_host_utmi tb_host_utmi.sv $T/usb_pkg.sv $T/
   $T/usb_phy.sv $T/usb_descriptor_rom.sv $T/usb_sie.sv $T/usb_device.sv $R/usb/utmi_host_link.v 2>&1 \
   | grep -v -E 'sorry: constant selects|coerced to inout|no sensitivities' || true
 vvp -n $T/host.vvp > $T/host.out; grep -v finish $T/host.out
-# the status: both printed PASS as their last word
-tail -n 2 $T/regs.out | grep -q '^PASS' && tail -n 2 $T/host.out | grep -q '^PASS' || { echo "FAILED"; exit 1; }
+iverilog -g2012 -o $T/cmp.vvp tb_ulpi_link_compare.v $R/usb/ulpi_link.v $R/usb/ulpi_link_ehls.v
+vvp -n $T/cmp.vvp > $T/cmp.out; grep -v finish $T/cmp.out
+# the status: all printed PASS as their last word
+tail -n 2 $T/regs.out | grep -q '^PASS' && tail -n 2 $T/host.out | grep -q '^PASS' \
+  && tail -n 2 $T/cmp.out | grep -q '^PASS' || { echo "FAILED"; exit 1; }
