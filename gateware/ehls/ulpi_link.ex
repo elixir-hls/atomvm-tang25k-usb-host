@@ -226,7 +226,7 @@ defmodule EHLS.USBHost.ULPILink do
 
   # ---- the link ----
   # input:  {{dir, nxt, data}, {data_q, dir_q, nxt_q, dir_qq}, {reg_req, reg_we, reg_addr, reg_wdata},
-  #          {tx_valid, tx_data, tx_last}}: the pads raw and registered
+  #          {tx_valid, tx_data, tx_last}, rst}: the pads raw and registered, the domain's reset
   # state:  {t, pulses, reg, r}
   #   pulses = {stp, reg_done, tx_done, tx_abort}
   #   reg    = {reg_pend, we, addr, wdata, rdata}: the pending register access, kept until done so that an
@@ -234,8 +234,8 @@ defmodule EHLS.USBHost.ULPILink do
   # output: {data_o, data_oe, stp, reg_done, reg_rdata, tx_ack, tx_done, tx_abort,
   #          rxcmd, rx_active, rx_data, rx_valid, rx_end, rx_err, dbg}
   defhls link({{dir, nxt, _data}, {data_q, dir_q, nxt_q, dir_qq}, {reg_req, reg_we, reg_addr, reg_wdata},
-               {tx_valid, tx_data, tx_last}} ::
-                {{u1, u1, u8}, {u8, u1, u1, u1}, {u1, u1, u6, u8}, {u1, u8, u1}},
+               {tx_valid, tx_data, tx_last}, rst} ::
+                {{u1, u1, u8}, {u8, u1, u1, u1}, {u1, u1, u6, u8}, {u1, u8, u1}, u1},
               {t, {stp, reg_done, tx_done, tx_abort}, {pend, we, addr, wdata, rdata}, r} ::
                 {{u3, u1, u8, u1, u8, u1, u5, u1}, {u1, u1, u1, u1},
                  {u1, u1, u6, u8, u8}, {u8, u1, u8, u1, u1, u1, u1, u7}}) ::
@@ -270,8 +270,10 @@ defmodule EHLS.USBHost.ULPILink do
 
     data_oe = if drive_en == 1 and dir == 0 and dir_q == 0, do: 1, else: 0
 
+    # no byte taken in reset: the state does not move there, so the source must not advance either
     tx_ack =
       cond do
+        rst == 1 -> 0
         st == @idle and bus_free == 1 and pend == 0 and tx_valid == 1 -> 1
         st == @pkt and dir == 0 and nxt == 1 and pkt_last == 0 -> 1
         true -> 0
@@ -299,7 +301,8 @@ defmodule EHLS.USBHost.ULPILink do
     {{dir, nxt, data}, pads_q,
      {input(:reg_req, clock: :ulpi), input(:reg_we, clock: :ulpi), input(:reg_addr, clock: :ulpi),
       input(:reg_wdata, clock: :ulpi)},
-     {input(:tx_valid, clock: :ulpi), input(:tx_data, clock: :ulpi), input(:tx_last, clock: :ulpi)}}
+     {input(:tx_valid, clock: :ulpi), input(:tx_data, clock: :ulpi), input(:tx_last, clock: :ulpi)},
+     input(:rst, clock: :ulpi)}
     |> to_clocked(:ulpi)
     |> transform({0, 0, 0, 0}, &link/2, output: :comb)
     |> output([:data_o, :data_oe, :stp_o, :reg_done, :reg_rdata, :tx_ack, :tx_done, :tx_abort,

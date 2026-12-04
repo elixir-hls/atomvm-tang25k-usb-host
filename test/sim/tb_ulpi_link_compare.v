@@ -1,6 +1,6 @@
 // tb_ulpi_link_compare.v: ulpi_link.v (hand-written) and ulpi_link_ehls.v (generated from
 // gateware/ehls/ulpi_link.ex) side by side on the same random inputs; every output compared in every
-// cycle out of reset, before each rising edge (the combinational ones, data_oe and tx_ack, with the raw
+// cycle, in reset too, before each rising edge (the combinational ones, data_oe and tx_ack, with the raw
 // DIR / NXT of that cycle).
 //
 // Both keep the pad registers (dir_q, dir_qq, nxt_q, data_q) sampling through reset. Resets of 1..4 cycles
@@ -90,7 +90,7 @@ module tb_ulpi_link_compare;
     task tick;
         begin
             #8;
-            if (!rst && cmp_a !== cmp_b) begin
+            if (cmp_a !== cmp_b) begin
                 mismatches = mismatches + 1;
                 if (mismatches <= 10)
                     $display("MISMATCH at %0t (st %0d, after %0d resets): hand %h ehls %h",
@@ -128,7 +128,7 @@ module tb_ulpi_link_compare;
         data_i = 8'hA5;
         repeat (3) tick;
         if (a_rx_active !== 1 || b_rx_active !== 1)
-            $display("FAIL: turnaround at reset release missed (hand %b ehls %b)", a_rx_active, b_rx_active);
+            $fatal(1, "FAIL: turnaround at reset release missed (hand %b ehls %b)", a_rx_active, b_rx_active);
         dir_i = 0; nxt_i = 0;
         ends_a = 0; ends_b = 0;
         repeat (4) begin
@@ -137,7 +137,7 @@ module tb_ulpi_link_compare;
             ends_b = ends_b + b_rx_end;
         end
         if (ends_a != 1 || ends_b != 1)
-            $display("FAIL: rx_end after the release: hand %0d ehls %0d", ends_a, ends_b);
+            $fatal(1, "FAIL: rx_end after the release: hand %0d ehls %0d", ends_a, ends_b);
         repeat (20) tick;
         randomize = 1;
         cycles = 0;
@@ -162,9 +162,9 @@ module tb_ulpi_link_compare;
             p_tx = $unsigned($random(seed)) % 60;
             if ($unsigned($random(seed)) % 4 == 0) begin
                 rst = 1;              // a reset with the bus moving
+                mid_reset = 1;
                 repeat (1 + $unsigned($random(seed)) % 4) tick;
                 rst = 0;
-                mid_reset = 1;
                 resets = resets + 1;
             end
             repeat (regime) tick;
