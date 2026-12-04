@@ -64,6 +64,33 @@ Other pins: `use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0", ...]}]`. The 
 be left unconnected (USB3300 modules pull it down); a RESET wire picking up a neighbouring
 signal knocks the PHY out.
 
+## The ULPI link in elixir-hls
+
+The link to the USB3300 is also written in elixir-hls: gateware/ehls/ulpi_link.ex, a `definstance`
+on the PHY's 60 MHz clock (`clock_domain`) with one clocked `transform` whose state is the link's
+registers. Its output is combinational (`output: :comb`), so `data_oe` and `tx_ack` follow the raw
+DIR / NXT in the same cycle, and `data_o` / `stp` come out of their registers as IOB outputs.
+`ulpi_link: "ehls"` builds the host with it:
+
+```elixir
+use EHLS, blocks: [{EHLS.USBHost, ulpi_link: "ehls"}]
+```
+
+The package carries the generated Verilog (gateware/rtl/usb/ulpi_link_ehls.v, the ports of
+ulpi_link.v), so an application needs only its own elixir-hls. After a change to ulpi_link.ex:
+
+```sh
+ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh gateware/ehls/gen_ulpi_link.sh
+sh test/sim/run.sh
+```
+
+`test/sim/run.sh` runs both links side by side on random bus traffic, with resets in between, and
+compares every output in every cycle. Both keep their pad registers sampling through reset
+(`reg(:ulpi, reset: false)`). What differs is what a reset clears besides: the elixir-hls link clears
+all its other registers, while the hand-written one keeps some through it (the last RX CMD and read
+value, the debug counters); the comparison takes those where they are meant (`rx_data` with
+`rx_valid`, the read value when a read is done, `rxcmd` once a new RX CMD came).
+
 ## The soft PHY (no PHY chip)
 
 `{EHLS.USBHost, phy: "soft"}` runs the host on a USB 2.0 HS PHY inside the FPGA: Dock J4, a few

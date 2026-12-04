@@ -6,6 +6,7 @@ defmodule EHLS.USBHost do
       use EHLS, blocks: [EHLS.USBHost]                           # USB3300 on J4 / J5
       use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0"]}]   # other pins than the defaults
       use EHLS, blocks: [{EHLS.USBHost, phy: "soft"}]            # the soft PHY on J4, no PHY chip
+      use EHLS, blocks: [{EHLS.USBHost, ulpi_link: "ehls"}]      # the USB3300's link written in elixir-hls
 
   `phy: "soft"` takes Dock J4 (its pins: `dx_p`, `dx_n`, `cmpdp_p`, `cmpdp_n`, `cmpdm_p`, `cmpdm_n`,
   `term_dp`, `term_dn`, FPGA balls; the display keeps J6). The same board works on J6:
@@ -13,6 +14,10 @@ defmodule EHLS.USBHost do
   cmpdm_p: "H5", cmpdm_n: "J5"]`. Its clocks are
   `usbphy_pclk` (120 MHz) and `usbphy_clk60` (60 MHz) in the timing report. The C side and the
   blocks are the same for both PHYs.
+
+  `ulpi_link: "ehls"` (USB3300 only) takes the link generated from gateware/ehls/ulpi_link.ex
+  (gateware/rtl/usb/ulpi_link_ehls.v) instead of the hand-written ulpi_link.v; test/sim/run.sh compares
+  the two cycle by cycle.
 
     * `usb_bulk_in()`: source, the payload of a continuous bulk IN, one byte per word (a
       device driver, e.g. atomvm-tang25k-rtlsdr, sets up the device and starts the engine);
