@@ -1,7 +1,7 @@
 defmodule EHLS.USBHost.ULPILink.Ports do
   @moduledoc false
   # The ports of the ULPI link (ulpi_link.ex) as value endpoints: the pads (I/O buffers outside) and the
-  # rest of the USB host, all on the 60 MHz ULPI clock. Only for generating the link (gen_ulpi_link.sh).
+  # rest of the USB host, all on the 60 MHz ULPI clock. Only for generating the link (gen_ehls.sh).
   @behaviour EHLS.Blocks
 
   @inputs [clk: 1, rst: 1, dir_i: 1, nxt_i: 1, data_i: 8,

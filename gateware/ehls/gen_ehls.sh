@@ -1,0 +1,35 @@
+#!/bin/sh
+# Generates gateware/rtl/usb/<name>_ehls.v from gateware/ehls/<name>.ex (its ports in <name>_ports.ex):
+#   ELIXIR_HLS=<elixir-hls checkout> CIRCT_BIN=<CIRCT bin directory> sh gateware/ehls/gen_ehls.sh <name>...
+# with <name> one of ulpi_link, usb_sof. elixir-hls compiles the module (its wiring and its combinational
+# circuit as MLIR), CIRCT makes the circuit Verilog, gen_ehls.py the module around it. Needs Python with
+# LiteX (migen) as for a build.
+set -e
+: "${ELIXIR_HLS:?Set ELIXIR_HLS to an elixir-hls checkout}"
+: "${CIRCT_BIN:?Set CIRCT_BIN to the CIRCT bin directory}"
+[ $# -gt 0 ] || { echo "usage: gen_ehls.sh ulpi_link|usb_sof..."; exit 1; }
+HERE=$(cd "$(dirname "$0")" && pwd)
+ELIXIR_HLS=$(cd "$ELIXIR_HLS" && pwd)
+(cd "$ELIXIR_HLS" && mix compile >/dev/null)
+EBIN="$ELIXIR_HLS/_build/dev/lib/elixir_hls/ebin"
+
+for NAME in "$@"; do
+  T=$(mktemp -d)
+  mkdir -p "$T/ebin"
+  elixirc -o "$T/ebin" -pa "$EBIN" "$HERE/${NAME}_ports.ex"
+  EHLS_OUT_DIR="$T/out" elixirc -o "$T/ebin" -pa "$T/ebin" -pa "$EBIN" "$HERE/$NAME.ex"
+  # the ports module: the one compiled from <name>_ports.ex (it has ports/0 and gateware/0)
+  elixir -pa "$T/ebin" -pa "$EBIN" -e '
+    [dir] = System.argv()
+    [m] = for f <- Path.wildcard(Path.join(dir, "*.Ports.beam")), do: f |> Path.basename(".beam") |> String.to_atom()
+    ports = m.ports()
+    IO.puts(JSON.encode!(%{gateware: m.gateware(), inputs: Map.new(ports[:inputs]), outputs: Map.new(ports[:outputs])}))' \
+    "$T/ebin" > "$T/ports.json"
+  for f in "$T"/out/*.comb.mlir; do
+    bash "$ELIXIR_HLS/priv/compile_comb.sh" "$f" "${f%.mlir}.sv"
+  done
+  PYTHONPATH="$ELIXIR_HLS/priv/backend/litex${PYTHONPATH:+:$PYTHONPATH}" \
+    python3 "$HERE/gen_ehls.py" "$T/out" "$T/ports.json" "$NAME" "$HERE/../rtl/usb/${NAME}_ehls.v"
+  rm -rf "$T"
+  echo "gateware/rtl/usb/${NAME}_ehls.v"
+done

@@ -80,7 +80,7 @@ The package carries the generated Verilog (gateware/rtl/usb/ulpi_link_ehls.v, th
 ulpi_link.v), so an application needs only its own elixir-hls. After a change to ulpi_link.ex:
 
 ```sh
-ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh gateware/ehls/gen_ulpi_link.sh
+ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh gateware/ehls/gen_ehls.sh ulpi_link
 sh test/sim/run.sh
 ```
 
