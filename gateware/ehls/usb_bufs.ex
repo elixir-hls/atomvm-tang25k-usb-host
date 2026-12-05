@@ -12,10 +12,9 @@ defmodule EHLS.USBHost.Bufs do
   """
   use EHLS, blocks: [EHLS.USBHost.Bufs.Package, EHLS.USBHost.Bufs.Ports]
 
-  # i = {tx_raddr, rx_we, rx_waddr, rx_wbyte} (in the body: elixir-hls-dev#170)
-  defhls step(i :: {u9, u1, u9, u8}, {tx_addr, tx, rx} :: {u9, tuple(u8, 512), tuple(u8, 512)}) ::
+  defhls step({tx_raddr, rx_we, rx_waddr, rx_wbyte} :: {u9, u1, u9, u8},
+              {tx_addr, tx, rx} :: {u9, tuple(u8, 512), tuple(u8, 512)}) ::
           {u8, {u9, tuple(u8, 512), tuple(u8, 512)}} do
-    {tx_raddr, rx_we, rx_waddr, rx_wbyte} = i
     rx2 = if rx_we == 1, do: put_elem(rx, rx_waddr, rx_wbyte), else: rx
     {elem(tx, tx_addr), {tx_raddr, tx, rx2}}
   end
