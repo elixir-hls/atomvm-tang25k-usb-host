@@ -33,7 +33,23 @@ soc = SimpleNamespace(sys_clk_freq=60e6, platform=SimpleNamespace(add_source=lam
 
 top = Module()
 top.submodules.link = LevelWiring(soc, description, {ports["gateware"]: provider}, out_dir)
-rtl = str(verilog.convert(top, set(signals.values()), name=f"{name}_ehls"))
+converted = verilog.convert(top, set(signals.values()), name=f"{name}_ehls")
+rtl = converted.main_source + "\n"
+
+
+# a memory's initial content (memory: [...] in the .ex) in the file itself, not in a $readmemh data file: zero,
+# then its other words
+def inline_init(match):
+    init, mem = match.group(1), match.group(2)
+    words = [int(w, 16) for w in converted.data_files[init].split()]
+    lines = [f"\tbegin : {mem}_init",
+             "\t\tinteger i;",
+             f"\t\tfor (i = 0; i < {len(words)}; i = i + 1) {mem}[i] = 0;"]
+    lines += [f"\t\t{mem}[{k}] = {w};" for k, w in enumerate(words) if w != 0]
+    return "\n".join(lines + ["\tend"])
+
+
+rtl = re.sub(r'\t\$readmemh\("([^"]+)", (\w+)\);', inline_init, rtl)
 
 # CIRCT's source locations name the temporary directory: dropped, so that the file depends on the .ex only
 circuits = [re.sub(r"[ \t]*// [^\n]*\.mlir:[^\n]*", "", comb.read_text()) for comb in combs]
