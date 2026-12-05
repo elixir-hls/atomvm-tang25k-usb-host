@@ -4,17 +4,23 @@ gen_ehls.sh):
 
     gen_ehls.py OUT_DIR PORTS_JSON NAME TARGET
 
-OUT_DIR holds the module's wiring (*.wiring) and its combinational circuits (*.comb.sv); PORTS_JSON the ports
-{"gateware": provider, "inputs": {name: width}, "outputs": {...}}. TARGET gets the module `<NAME>_ehls` (the
-ports of <NAME>.v) built with elixir-hls' LiteX wiring (hls_wiring.py, on the path), and the combinational
-circuits after it."""
+OUT_DIR holds the module's wiring (*.wiring), its combinational circuits (*.comb.sv) and the packages it uses
+(*.packages); PORTS_JSON the ports {"gateware": provider, "inputs": {name: width}, "outputs": {...},
+"memories": {endpoint: {"adr": port, "dat_w": port, "we": port, "dat_r": port}}}. TARGET gets the module
+`<NAME>_ehls` (the ports of <NAME>.v) built with elixir-hls' LiteX wiring (hls_wiring.py, on the path), and the
+combinational circuits after it.
+
+A memory a package of the module shares with the CPU (an endpoint {:memory, ...}) is one Migen Memory of 32-bit
+words, the elements packed little-endian, as elixir-hls' SoC backend makes it; its CPU port, on sys_clk, is plain
+ports here, named by "memories": a word address, the data written (any bit of `we` writes the whole word, as the
+bus window does) or read (synchronous, a clock later)."""
 import json
 import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from migen import Module, Signal
+from migen import ClockDomain, Memory, Module, Signal
 from migen.fhdl import verilog
 
 from hls_wiring import LevelWiring
@@ -32,8 +38,44 @@ provider = SimpleNamespace(level_input=lambda soc, port: signals[port],
 soc = SimpleNamespace(sys_clk_freq=60e6, platform=SimpleNamespace(add_source=lambda path: None))
 
 top = Module()
-top.submodules.link = LevelWiring(soc, description, {ports["gateware"]: provider}, out_dir)
-converted = verilog.convert(top, set(signals.values()), name=f"{name}_ehls")
+providers = {ports["gateware"]: provider}
+ios = set(signals.values())
+
+# the packages' memories shared with the CPU, each with its CPU port
+packages = [p for f in sorted(out_dir.glob("*.packages")) for p in json.loads(f.read_text())]
+for package in packages:
+    memories = {}
+    for e in package.get("endpoints", []):
+        if e["kind"] != "memory":
+            continue
+        cpu = ports["memories"][e["name"]]
+        words = max(e["depth"] * e["width"] // 32, 2)
+        memory = Memory(32, words, init=[0] * words, name=f"{name}_{e['name']}")
+        port = memory.get_port(write_capable=e["mode"] == "w", clock_domain="sys")
+        top.specials += memory, port
+        adr = Signal(len(port.adr), name=cpu["adr"])
+        top.comb += port.adr.eq(adr)
+        ios.add(adr)
+        if e["mode"] == "w":
+            dat_w, we = Signal(32, name=cpu["dat_w"]), Signal(4, name=cpu["we"])
+            top.comb += [port.dat_w.eq(dat_w), port.we.eq(we != 0)]
+            ios |= {dat_w, we}
+        else:
+            dat_r = Signal(32, name=cpu["dat_r"])
+            top.comb += dat_r.eq(port.dat_r)
+            ios.add(dat_r)
+        memories[e["name"]] = (memory, e)
+    if memories:
+        providers[package["gateware"]] = SimpleNamespace(memory=lambda soc, n, m=memories: m[n])
+
+if any(p.get("endpoints") for p in packages):
+    # (the CPU's clock, no reset: the memories' CPU ports only)
+    top.clock_domains.cd_sys = cd_sys = ClockDomain("sys", reset_less=True)
+    cd_sys.clk.name_override = "sys_clk"
+    ios.add(cd_sys.clk)
+
+top.submodules.link = LevelWiring(soc, description, providers, out_dir)
+converted = verilog.convert(top, ios, name=f"{name}_ehls")
 rtl = converted.main_source + "\n"
 
 
