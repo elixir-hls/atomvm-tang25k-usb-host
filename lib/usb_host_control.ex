@@ -11,7 +11,12 @@ defmodule EHLS.USBHost.Control do
   #     another runs, or while the ULPI clock is stopped or in reset, runs after it (the newest that has crossed by
   #     then; an older one that crossed first runs before it, answered with its own number); one that was under way
   #     in a reset runs again after it. xfer_split counts as written with xfer_cmd;
-  #   * sof_frame: loaded on the ULPI clock once for each write, and once after the clock's reset;
+  #   * the bus reset (reset_cmd: SE0's time, then the time from the chirp's end to high speed, in us), a step on the
+  #     ULPI clock with deadlines the CPU cannot keep: the host's chirp armed, SE0 (Function Control 0x50), the chirp
+  #     disarmed before the end, high speed (0x40), then SOF from frame 0 at once (3 ms of idle bus is a suspend).
+  #     Its PHY register writes go before the CPU's. reset_stat: done when the last reset_cmd written has finished;
+  #   * the SOF: on and off by each write of sof_ctrl, on at the end of a bus reset; sof_frame loaded once for each
+  #     write, once after the clock's reset, and as 0 at the end of a bus reset;
   #   * a setting (chirp_ctrl, bulk_ctrl; sof_ctrl, a bit): :snapshot, its fields on the wires;
   #   * a status (chirp_stat, sof_stat, the bulk counters, link_dbg, the last RX CMD): packed on the ULPI clock,
   #     :snapshot back to :sys.
@@ -46,24 +51,47 @@ defmodule EHLS.USBHost.Control do
 
   # a register access of the PHY: {cmd, n, acked} from :sys (acked = {n, rdata} answered last) starts when no access
   # is under way and n is neither acked's nor the one started last; its fields kept to its end, answered there with
-  # {1, n, rdata}. Outputs, registered: {reg_req, reg_we, reg_addr, reg_wdata, answer}
-  defhls reg_engine({{cmd, n, acked}, done, rdata} :: {{u32, u16, u24}, u1, u8},
-                    {busy, started_ok, started, kept, answer} :: {u1, u1, u16, u32, u25}) ::
-           {{u1, u1, u6, u8, u25}, {u1, u1, u16, u32, u25}} do
+  # {1, n, rdata}. A write the bus reset asks for ({seq_req, addr, wdata}, held until seq_done) goes first; it is
+  # answered by seq_done, and not taken again until seq_req has fallen. Outputs, registered:
+  # {reg_req, reg_we, reg_addr, reg_wdata, answer, seq_done}
+  defhls reg_engine({{cmd, n, acked}, done, rdata, seq_req, seq_addr, seq_wdata} ::
+                      {{u32, u16, u24}, u1, u8, u1, u6, u8},
+                    {busy, owner, seq_hold, started_ok, started, link, answer} ::
+                      {u1, u1, u1, u1, u16, u15, u25}) ::
+           {{u1, u1, u6, u8, u25, u1}, {u1, u1, u1, u1, u16, u15, u25}} do
+    start_seq = if busy == 0 and seq_req == 1 and seq_hold == 0, do: 1, else: 0
     fresh = if started_ok == 1 and n == started, do: 0, else: 1
-    start = if busy == 0 and fresh == 1 and n != acked >>> 8, do: 1, else: 0
+    start_cpu = if busy == 0 and start_seq == 0 and fresh == 1 and n != acked >>> 8, do: 1, else: 0
+    start = start_seq ||| start_cpu
     idle = if done == 1, do: 0, else: busy
     busy2 = if start == 1, do: 1, else: idle
-    ok2 = if start == 1, do: 1, else: started_ok
-    {started2, c} = if start == 1, do: {n, cmd}, else: {started, kept}
-    answer2 = if done == 1, do: (1 <<< 24) ||| (started <<< 8) ||| rdata, else: answer
-    {{start, (c >>> 8) &&& 1, c &&& 0x3F, (c >>> 16) &&& 0xFF, answer2}, {busy2, ok2, started2, c, answer2}}
+    owner2 = if start == 1, do: start_seq, else: owner
+    seq_done = if done == 1 and owner == 1, do: 1, else: 0
+    hold1 = if seq_req == 0, do: 0, else: seq_hold
+    seq_hold2 = if seq_done == 1, do: 1, else: hold1
+    ok2 = if start_cpu == 1, do: 1, else: started_ok
+    started2 = if start_cpu == 1, do: n, else: started
+
+    # the link's fields {we, addr, wdata}, kept from the start
+    link2 =
+      if start_seq == 1 do
+        (1 <<< 14) ||| (seq_addr <<< 8) ||| seq_wdata
+      else
+        if start_cpu == 1, do: (((cmd >>> 8) &&& 1) <<< 14) ||| ((cmd &&& 0x3F) <<< 8) ||| ((cmd >>> 16) &&& 0xFF), else: link
+      end
+
+    answer2 = if done == 1 and owner == 0, do: (1 <<< 24) ||| (started <<< 8) ||| rdata, else: answer
+
+    {{start, link2 >>> 14, (link2 >>> 8) &&& 0x3F, link2 &&& 0xFF, answer2, seq_done},
+     {busy2, owner2, seq_hold2, ok2, started2, link2, answer2}}
   end
 
-  defhls reg_link({req, we, addr, wdata, _answer} :: {u1, u1, u6, u8, u25}) :: {u1, u1, u6, u8},
+  defhls reg_link({req, we, addr, wdata, _answer, _seq_done} :: {u1, u1, u6, u8, u25, u1}) :: {u1, u1, u6, u8},
          do: {req, we, addr, wdata}
 
-  defhls reg_answer({_req, _we, _addr, _wdata, answer} :: {u1, u1, u6, u8, u25}) :: u25, do: answer
+  defhls reg_answer({_req, _we, _addr, _wdata, answer, _seq_done} :: {u1, u1, u6, u8, u25, u1}) :: u25, do: answer
+
+  defhls reg_seq_done({_req, _we, _addr, _wdata, _answer, seq_done} :: {u1, u1, u6, u8, u25, u1}) :: u1, do: seq_done
 
   # reg_stat: rdata[7:0], done[8], the last RX CMD[23:16]
   defhls reg_status({issued, acked, rxcmd} :: {u16, u24, u8}) :: u32 do
@@ -108,11 +136,56 @@ defmodule EHLS.USBHost.Control do
     done ||| ((acked &&& 0xFF) <<< 8) ||| (((acked >>> 8) &&& 0x3F) <<< 16) ||| (((acked >>> 14) &&& 0x3FF) <<< 22)
   end
 
-  # the SOF generator's frame number: loaded for each new {frame, n}, and once after a reset
-  defhls frame_engine({frame, n} :: {u11, u16}, {synced, last} :: {u1, u16}) :: {{u1, u11}, {u1, u16}} do
-    load = if synced == 0 or n != last, do: 1, else: 0
-    {{load, frame}, {1, n}}
+  # the bus reset, the chirp's arming, the SOF on and off, its frame number, on the ULPI clock. Inputs: chirp_ctrl's
+  # fields; {frame, n} of sof_frame; a write of sof_ctrl {occurs, {on, n}}; a write of reset_cmd {occurs, {cmd, n}}
+  # (SE0's time [15:0], the time after the chirp [31:16], in us); seq_done of the register access. The phases: 0
+  # idle, 1 SE0 asked for (chirp armed), 2 SE0 (chirp armed), 3 the chirp disarmed, 4 high speed asked for. Outputs:
+  # {chirp_arm, min_pairs, seg_len, sof_en, frame_load, frame_init, seq_req, seq_addr, seq_wdata, the last reset_cmd
+  # finished}
+  defhls bus_step({{arm, pairs, seg}, {frame, fnum}, {sof_occ, {sof_on, _sn}}, {rst_occ, {rcmd, rn}}, seq_done} ::
+                    {{u1, u3, u16}, {u11, u16}, {u1, {u1, u16}}, {u1, {u32, u16}}, u1},
+                  {fsynced, flast, sof, phase, timer, tail, cur, finished} ::
+                    {u1, u16, u1, u3, u24, u24, u16, u16}) ::
+           {{u1, u3, u16, u1, u1, u11, u1, u6, u8, u16}, {u1, u16, u1, u3, u24, u24, u16, u16}} do
+    cpu_load = if fsynced == 0 or fnum != flast, do: 1, else: 0
+    begin = if phase == 0 and rst_occ == 1, do: 1, else: 0
+    # us to ULPI clocks (60 MHz)
+    se0 = ((rcmd &&& 0xFFFF) <<< 6) - ((rcmd &&& 0xFFFF) <<< 2)
+    hs_wait = ((rcmd >>> 16) <<< 6) - ((rcmd >>> 16) <<< 2)
+    hs_done = if phase == 4 and seq_done == 1, do: 1, else: 0
+
+    {phase2, timer2, tail2, cur2} =
+      case phase do
+        0 -> if begin == 1, do: {1, se0, hs_wait, rn}, else: {0, timer, tail, cur}
+        1 -> if seq_done == 1, do: {2, timer, tail, cur}, else: {1, timer, tail, cur}
+        2 -> if timer == 0, do: {3, tail, tail, cur}, else: {2, timer - 1, tail, cur}
+        3 -> if timer == 0, do: {4, 0, tail, cur}, else: {3, timer - 1, tail, cur}
+        _ -> if seq_done == 1, do: {0, 0, tail, cur}, else: {4, 0, tail, cur}
+      end
+
+    sof1 = if sof_occ == 1, do: sof_on, else: sof
+    sof2 = if begin == 1, do: 0, else: (if hs_done == 1, do: 1, else: sof1)
+    finished2 = if hs_done == 1, do: cur, else: finished
+    seq_arm = if phase == 1 or phase == 2, do: 1, else: 0
+    seq_req = if phase == 1 or phase == 4, do: 1, else: 0
+    seq_wdata = if phase == 4, do: 0x40, else: 0x50
+    load = cpu_load ||| hs_done
+    init = if hs_done == 1, do: 0, else: frame
+
+    {{arm ||| seq_arm, pairs, seg, sof2, load, init, seq_req, 0x04, seq_wdata, finished2},
+     {1, fnum, sof2, phase2, timer2, tail2, cur2, finished2}}
   end
+
+  defhls bus_outputs({arm, pairs, seg, sof, load, init, req, addr, wdata, _finished} ::
+                       {u1, u3, u16, u1, u1, u11, u1, u6, u8, u16}) :: {u1, u3, u16, u1, u1, u11, u1, u6, u8},
+         do: {arm, pairs, seg, sof, load, init, req, addr, wdata}
+
+  defhls bus_finished({_arm, _pairs, _seg, _sof, _load, _init, _req, _addr, _wdata, finished} ::
+                        {u1, u3, u16, u1, u1, u11, u1, u6, u8, u16}) :: u16,
+         do: finished
+
+  # reset_stat: done[0], the last reset_cmd written has finished
+  defhls reset_status({issued, finished} :: {u16, u16}) :: u32, do: if(issued == finished, do: 1, else: 0)
 
   # chirp_ctrl: arm[0], min_pairs[6:4], seg_len[31:16]
   defhls chirp_fields(w :: u32) :: {u1, u3, u16}, do: {w &&& 1, (w >>> 4) &&& 7, (w >>> 16) &&& 0xFFFF}
@@ -142,12 +215,14 @@ defmodule EHLS.USBHost.Control do
 
     access =
       {{input(:reg_cmd), issued, input(:reg_acked)} |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot),
-       input(:reg_done, clock: :ulpi), input(:reg_rdata, clock: :ulpi)}
+       input(:reg_done, clock: :ulpi), input(:reg_rdata, clock: :ulpi), input(:seq_req, clock: :ulpi),
+       input(:seq_addr, clock: :ulpi), input(:seq_wdata, clock: :ulpi)}
       |> to_clocked(:ulpi)
-      |> transform({0, 0, 0, 0, 0}, &reg_engine/2)
+      |> transform({0, 0, 0, 0, 0, 0, 0}, &reg_engine/2)
 
     access |> reg_link() |> output([:reg_req, :reg_we, :reg_addr, :reg_wdata])
     access |> reg_answer() |> output(:reg_answer_u)
+    access |> reg_seq_done() |> output(:seq_done)
 
     rxcmd = input(:rxcmd, clock: :ulpi) |> to_clocked(:ulpi) |> cdc(:sys, mode: :snapshot)
     {issued, input(:reg_acked), rxcmd} |> to_clocked(:sys) |> reg_status() |> output(:reg_stat)
@@ -197,21 +272,40 @@ defmodule EHLS.USBHost.Control do
   definstance settings, on: :fpga do
     clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
 
-    loads = input(:sof_go) |> to_clocked(:sys) |> transform(0, &issue/2, output: :comb)
-
-    {input(:sof_frame), loads}
-    |> to_clocked(:sys)
-    |> cdc(:ulpi, mode: :snapshot)
-    |> transform({0, 0}, &frame_engine/2)
-    |> output([:frame_load, :frame_init])
-
-    input(:sof_ctrl) |> to_clocked(:sys) |> cdc(:ulpi, mode: :bit) |> output(:sof_en)
-
-    input(:chirp_ctrl) |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot) |> chirp_fields()
-    |> output([:chirp_arm, :chirp_min_pairs, :chirp_seg_len])
-
     input(:bulk_ctrl) |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot) |> bulk_fields()
     |> output([:bulk_en, :bulk_init_toggle, :bulk_endp, :bulk_addr, :bulk_nak_gap])
+  end
+
+  definstance bus_reset, on: :fpga do
+    clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
+
+    frames = input(:sof_go) |> to_clocked(:sys) |> transform(0, &issue/2, output: :comb)
+    sofs = input(:sof_ctrl_go) |> to_clocked(:sys) |> transform(0, &issue/2, output: :comb)
+    resets = input(:reset_go) |> to_clocked(:sys) |> transform(0, &issue/2, output: :comb)
+
+    bus =
+      {input(:chirp_ctrl) |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot) |> chirp_fields(),
+       {input(:sof_frame), frames} |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot),
+       {input(:sof_ctrl), sofs}
+       |> to_clocked(:sys)
+       |> to_event(on: :change)
+       |> cdc(:ulpi, mode: :fifo, buffer: 4, overflow: :drop)
+       |> to_clocked(:ulpi, initial: 0),
+       {input(:reset_cmd), resets}
+       |> to_clocked(:sys)
+       |> to_event(on: :change)
+       |> cdc(:ulpi, mode: :fifo, buffer: 4, overflow: :drop)
+       |> to_clocked(:ulpi, initial: 0),
+       input(:seq_done, clock: :ulpi)}
+      |> to_clocked(:ulpi)
+      |> transform({0, 0, 0, 0, 0, 0, 0, 0}, &bus_step/2)
+
+    bus |> bus_outputs()
+    |> output([:chirp_arm, :chirp_min_pairs, :chirp_seg_len, :sof_en, :frame_load, :frame_init, :seq_req, :seq_addr,
+               :seq_wdata])
+
+    finished = bus |> bus_finished() |> cdc(:sys, mode: :snapshot)
+    {resets, finished} |> to_clocked(:sys) |> reset_status() |> output(:reset_stat)
   end
 
   # the ULPI clock's cycles, counted from power-on (outside the domain's reset: the count goes on through it)

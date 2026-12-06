@@ -158,7 +158,17 @@ module tb_host_bench;
         ulpi_read(6'h0a);
         wait_sys(500);
         ulpi_read(6'h15);
-        // bus reset with the HS handshake: the device's K (2000 clocks), the host's K-J pairs of 300 clocks
+        // bus reset with the HS handshake: the device's K (2000 clocks), the host's K-J pairs of 300 clocks;
+        // SE0 120 us, high speed 30 us after the chirp
+`ifdef PKG
+        // the package's bus reset: the same steps on the ULPI clock, then SOF from frame 0
+        // SE0 1100 us here: 66,000 clocks, over 16 bits
+        wb_write(`CSR_RESET_CMD, 1100 | (30 << 16));
+        wb_read(`CSR_RESET_STAT, v);
+        $fdisplay(log, "cpu bus reset under way: done %0d", v[0]);
+        for (t = 0; t < 100000 && !v[0]; t = t + 1) wb_read(`CSR_RESET_STAT, v);
+`else
+        $fdisplay(log, "cpu bus reset under way: done 0");
         wb_write(`CSR_CHIRP_CTRL, 1 | (3 << 4) | (300 << 16));
         ulpi_write(6'h04, 8'h50);
         wait_sys(6000);
@@ -168,6 +178,7 @@ module tb_host_bench;
         wb_write(`CSR_SOF_FRAME, 0);
         wait_sys(100);
         wb_write(`CSR_SOF_CTRL, 1);
+`endif
         // three microframes of SOF
         wait_sys(19000);
         wb_read(`CSR_CHIRP_STAT, v);

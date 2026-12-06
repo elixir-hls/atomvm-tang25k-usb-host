@@ -12,6 +12,7 @@ reg read 0a 26
 cpu ulpi read 0a = 26
 reg read 15 01
 cpu ulpi read 15 = 01
+cpu bus reset under way: done 0
 reg write 04 50
 reg write 04 40
 cpu chirp fires 1 k_seen 1 aborted 0 busy 0

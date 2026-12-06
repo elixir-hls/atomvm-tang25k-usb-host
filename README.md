@@ -44,8 +44,10 @@ retries (`usb_xfer.h`), enumeration with split transactions for full-speed devic
 hub (`usb_enum.h`).
 
 The hardware is written in elixir-hls (lib/hls_usb_host.ex and the modules beside it in lib/): the ULPI link layer,
-SOF, the HS chirp, transactions, the bulk IN engine (two 512-byte banks, NAK pacing), the
-transaction arbiter, the packet buffers, and the CPU's registers across to the PHY's clock. The
+SOF, the HS chirp, the bus reset (SE0, the chirp, high speed and SOF in one step on the PHY's
+clock, whose deadlines the CPU cannot keep), transactions, the bulk IN engine (two 512-byte banks,
+NAK pacing), the transaction arbiter, the packet buffers, and the CPU's registers across to the
+PHY's clock. The
 link gives a packet up when the PHY does not take its TXCMD (255 clocks without NXT) instead of
 hanging.
 
@@ -97,7 +99,7 @@ in every cycle; where the two leave a value undefined (data while it is not vali
 counters and last RX CMD from a reset until both have a new one) the testbench skips it, as its comments
 say. `test/bench/run.sh` builds the whole host twice as a SoC without a CPU, the
 package and the hand-written host of gateware/usbh.py, and drives both as the C does (the PHY's
-registers, bus reset with the HS handshake, SOF, a control transfer, NAK, PING, OUT, the bulk IN
+registers, bus reset with the HS handshake (the package's `reset_cmd` against the CPU's steps), SOF, a control transfer, NAK, PING, OUT, the bulk IN
 engine, the ULPI clock's frequency, register commands written while CLKOUT is stopped) on a USB3300
 model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU reads and what the device
 sees must be as in test/bench/expected.log.

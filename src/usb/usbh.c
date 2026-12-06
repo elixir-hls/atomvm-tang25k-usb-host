@@ -6,9 +6,9 @@
  *   0. stop SOF (a HS device returns to FS only after >3 ms of bus idle)
  *   1. VBUS on (OTG Control: DrvVbus + D+/D- pull-downs), FS termination
  *   2. look for an FS attach (LineState J) after >= 4 ms, then debounce 200 ms (TATTDB)
- *   3. arm the HW chirp, drive SE0 for 15 ms (bus reset); the device answers with chirp K
- *      and the HW fires the host K-J chirp; disarm 400 us before the end of reset
- *   4. HS termination and SOF right away (nothing in between: 3 ms idle = suspend)
+ *   3. the gateware's bus reset (reset_cmd), on the ULPI clock: the HW chirp armed, SE0 for 15 ms; the
+ *      device answers with chirp K and the HW fires the host K-J chirp; disarmed 400 us before the end
+ *   4. then, in the same step, HS termination and SOF right away (nothing in between: 3 ms idle = suspend)
  *   5. recovery 12 ms (TRSTRCY >= 10 ms) with SOF running
  */
 #include <zephyr/kernel.h>
@@ -103,17 +103,16 @@ static int bus_reset_once(struct usbh_reset_report *r)
 	r->attach_ms = ms;
 	k_msleep(ATTACH_DEBOUNCE_MS);
 
-	/* 3. bus reset with the HS handshake */
+	/* 3. bus reset with the HS handshake, 4. HS + SOF from frame 0 at once: the gateware's step on the ULPI
+	 * clock (the chirp armed, SE0, the chirp disarmed CHIRP_STOP_US before the end, HS, SOF) */
 	fires0 = usbh_chirp_stat() & 0xff;
-	chirp_arm(1);
-	ulpi_write(PHY_FUNC_CTRL, FUNC_SE0);
-	k_busy_wait(RESET_US - CHIRP_STOP_US);
-	chirp_arm(0);
-	k_busy_wait(CHIRP_STOP_US);
-
-	/* 4. HS + SOF immediately */
-	ulpi_write(PHY_FUNC_CTRL, FUNC_HS);
-	usbh_sof_enable(1, 0);
+	sys_write32((RESET_US - CHIRP_STOP_US) | ((uint32_t)CHIRP_STOP_US << 16), CSR_USBH_RESET_CMD_ADDR);
+	for (ms = 0; ms < RESET_US / 1000 + 10 && !(sys_read32(CSR_USBH_RESET_STAT_ADDR) & 1); ms++) {
+		k_msleep(1);
+	}
+	if (!(sys_read32(CSR_USBH_RESET_STAT_ADDR) & 1)) {
+		return r->err = -6; /* the bus reset did not finish */
+	}
 
 	/* 5. recovery with SOF running */
 	sent0 = usbh_sof_sent();
