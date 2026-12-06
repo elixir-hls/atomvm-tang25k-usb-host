@@ -1,6 +1,6 @@
 # atomvm-tang25k-usb-host
 
-A USB 2.0 high-speed host on a USB3300 ULPI PHY, or on a soft PHY with no PHY chip, for
+A USB 2.0 high-speed host on a USB3300 ULPI PHY, for
 [atomvm-tang25k-hls](https://github.com/elixir-hls/atomvm-tang25k-hls) (with [elixir-hls](https://github.com/elixir-hls/elixir-hls)): a block
 package (`EHLS.Blocks`) whose bulk IN engine feeds a pipeline directly, so a device's data
 stream never passes through the CPU.
@@ -22,7 +22,9 @@ end
 | | Kind | |
 |---|---|---|
 | `usb_bulk_in()` | source | The payload of a continuous bulk IN, one byte per word; the device driver sets up the device and the engine (endpoint, address, data toggle) |
-| `:usb_host` | peripheral | The host alone, for the CPU's control / bulk transfers |
+
+The host is built whenever the package is in `blocks:`, also with no pipeline using `usb_bulk_in()`
+(the CPU's control transfers alone).
 
 Supported for now: what the FM radio ([atomvm-fm-radio](https://github.com/elixir-hls/atomvm-fm-radio))
 needs. In a pipeline that is bulk IN (`usb_bulk_in()`) only: there are no blocks for bulk
@@ -65,6 +67,14 @@ Other pins: `use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0", ...]}]`. The 
 be left unconnected (USB3300 modules pull it down); a RESET wire picking up a neighbouring
 signal knocks the PHY out.
 
+These pins take J5-9 (E11, `j5:1`) and J5-5 (L5, `j5:3`), which
+[atomvm-tang25k-i2s](https://github.com/elixir-hls/atomvm-tang25k-i2s) uses by default; pins used
+twice stop the build. With I2S on the free pins of J5, as the FM radio runs on the board:
+
+```elixir
+use EHLS, blocks: [EHLS.USBHost, {EHLS.I2S, pins: [lrclk: "j5:2", bclk: "j5:6", dout: "j5:7"]}]
+```
+
 ## The host in elixir-hls
 
 `EHLS.USBHost` is a package written in elixir-hls: its circuits are compiled with the
@@ -89,48 +99,12 @@ registers, bus reset with the HS handshake, SOF, a control transfer, NAK, PING, 
 engine) on a USB3300 model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU
 reads and what the device sees must be as in test/bench/expected.log.
 
-## The soft PHY (no PHY chip)
+## The soft PHY
 
-`{EHLS.USBHost, phy: "soft"}` runs the host on a USB 2.0 HS PHY inside the FPGA: Dock J4, a few
-resistors and two LVDS input pairs used as comparators, 4x oversampling at 960 MHz
-(gateware/softphy.py, gateware/rtl/softphy/, after [ciniml/fpga_samples](https://github.com/ciniml/fpga_samples)'
-`UsbPhy`). The link is `utmi_host_link.v` on the PHY's UTMI; it answers the ULPI register accesses
-of src/ as a USB3300 does (ID 0424:0004), so the C library and the blocks are the same.
-
-```elixir
-use EHLS, blocks: [{EHLS.USBHost, phy: "soft"}]
-```
-
-The PMOD board's pins (FPGA balls; each pair a differential pair of the FPGA, in 3.3 V banks).
-Default J4; the same board fits J6 at the same positions, with `pins:`:
-
-| PMOD | J4 (default) | J6 | Signal | I/O | On the board |
-|---|---|---|---|---|---|
-| 1 / 7 | G11 / G10 | F5 / G5 | `dx_p` / `dx_n`: D+ / D-, transmit and receive | LVCMOS33D | 100R in series |
-| 2 / 8 | D11 / D10 | G7 / G8 | `cmpdp_p` / `cmpdp_n`: D+ / VREF | LVDS25 in | D+ direct, VREF |
-| 4 / 10 | C11 / C10 | H5 / J5 | `cmpdm_p` / `cmpdm_n`: VREF / D- (inverted in the RTL) | LVDS25 in | VREF, D- direct |
-| 3 / 9 | B11 / B10 | H8 / H7 | `term_dp` / `term_dn`: HS termination | LVCMOS33 | 36R to D+ / D- |
-
-```elixir
-# the board on J6
-{EHLS.USBHost, phy: "soft", pins: [dx_p: "F5", dx_n: "G5", cmpdp_p: "G7", cmpdp_n: "G8",
-                                   term_dp: "H8", term_dn: "H7", cmpdm_p: "H5", cmpdm_n: "J5"]}
-```
-
-On the board besides: VREF ≈ 130 mV (1.8k / 75R from 3.3 V, 1 µF + 0.1 µF), 15k pull-downs on
-D+ / D- (the host's), ESD protection with low capacitance, and VBUS 5 V for the device (from the
-Dock's 5 V, with a fuse; a PMOD has only 3.3 V).
-
-The PHY's clocks are `usbphy_pclk` (120 MHz) and `usbphy_clk60` (60 MHz, the host's link clock) in
-the timing report; they are constrained by the package. Their margin moves with the placement
-(the FM radio: +0.6% to +6.7% on usbphy_pclk), so an application usually accepts it in its
-hls.env: `export EHLS_MARGIN_WAIVE='usbphy_pclk,usbphy_clk60'` (they still have to meet the
-constraint). With the PHY on J4 the RPi display keeps J6 (its default) and I2S J5; the
-pins of the blocks are the application's to set, and pins used twice stop the build.
-
-Another PHY with a UTMI: its package makes the host before the blocks use it,
-`hls_usb_host.add_host(soc, utmi, link="utmi")` with a `usbh.UTMI()` record it drives (the clock
-and the signals into the link), and constrains its own clock.
+This version has no soft PHY (`phy: "soft"`, a USB 2.0 HS PHY inside the FPGA with no PHY chip):
+the host's blocks are written in elixir-hls on the ULPI of a USB3300, and the soft PHY's link is
+still to be. Its gateware stays in gateware/softphy.py and gateware/rtl/softphy/ (after
+[ciniml/fpga_samples](https://github.com/ciniml/fpga_samples)' `UsbPhy`), not used by the package.
 
 From usb-rtl-sdr-tang25k and usb-rtl-sdr-tv.
 
