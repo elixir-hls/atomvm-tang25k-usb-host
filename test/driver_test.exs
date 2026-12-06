@@ -131,6 +131,18 @@ defmodule DriverTest do
     assert Agent.get(fake, & &1.nyet) == 0
   end
 
+  test "a full-speed device with a 32-byte EP0 behind the hub: enumerated at 3 (EP0's size from the first 8 bytes)" do
+    desc32 = <<18, 1, 0, 2, 0, 0, 0, 32, 0x8C, 0x0D, 0x14, 0x00, 0, 1, 1, 2, 0, 1>>
+
+    {_fake, drv} =
+      start({:hub, %{1 => %{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg},
+                     2 => %{speed: :full, desc: desc32, cfg: @speaker_cfg}}})
+
+    :ok = GenServer.call(drv, :bus_reset)
+    {:ok, 2, _} = GenServer.call(drv, :enumerate)
+    assert {:ok, desc32} == GenServer.call(drv, {:ctrl_in, 3, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
+  end
+
   test "the engine never finishing: -ETIMEDOUT with the stage and the last PID" do
     {fake, drv} = start(%{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg})
     :ok = GenServer.call(drv, :bus_reset)

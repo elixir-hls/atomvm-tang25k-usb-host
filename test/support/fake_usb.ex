@@ -60,7 +60,8 @@ defmodule FakeUSB do
   end
 
   def endpoint(desc, cfg),
-    do: %{desc: desc, cfg: cfg, setup: nil, data: <<>>, pos: 0, toggle: 1, out: <<>>, new_addr: nil, config: 0}
+    do: %{desc: desc, cfg: cfg, setup: nil, data: <<>>, pos: 0, toggle: 1, out: <<>>, new_addr: nil, config: 0,
+          short: false}
 
   def hub_desc, do: <<18, 1, 0, 2, 9, 0, 1, 64, 0x40, 0x1A, 0x01, 0x01, 0, 1, 0, 0, 0, 1>>
   def hub_cfg, do: <<9, 2, 25, 0, 1, 1, 0, 0xE0, 50>> <> :binary.copy(<<0>>, 16)
@@ -184,7 +185,7 @@ defmodule FakeUSB do
   # a device's endpoint 0
   defp ep0(s, _name, ep, 0, _d1, <<bm, req, value::little-16, index::little-16, wlength::little-16>>) do
     {data, ep, s} = request(s, ep, bm, req, value, index, wlength)
-    {{@ack, 0, <<>>}, %{ep | setup: {bm, req, value, wlength}, data: data, pos: 0, toggle: 1}, s}
+    {{@ack, 0, <<>>}, %{ep | setup: {bm, req, value, wlength}, data: data, pos: 0, toggle: 1, short: false}, s}
   end
 
   defp ep0(s, name, ep, 2, _d1, _) do
@@ -194,12 +195,16 @@ defmodule FakeUSB do
       ep.data == :stall ->
         {{@stall, 0, <<>>}, ep, s}
 
+      Bitwise.band(bm, 0x80) != 0 and ep.short ->
+        # the data stage ended with a short packet: an IN more is NAKed
+        {{0x5A, 0, <<>>}, ep, s}
+
       Bitwise.band(bm, 0x80) != 0 ->
         mps = :binary.at(ep.desc, 7)
         n = min(mps, byte_size(ep.data) - ep.pos)
         bytes = binary_part(ep.data, ep.pos, max(n, 0))
         pid = if ep.toggle == 1, do: @data1, else: @data0
-        {{pid, 0, bytes}, %{ep | pos: ep.pos + max(n, 0), toggle: 1 - ep.toggle}, s}
+        {{pid, 0, bytes}, %{ep | pos: ep.pos + max(n, 0), toggle: 1 - ep.toggle, short: n < mps}, s}
 
       true ->
         # the status stage of an OUT: a ZLP DATA1; SET_ADDRESS takes effect now

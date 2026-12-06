@@ -330,7 +330,7 @@ defmodule EHLS.USBHost.Driver do
       {:ok, x} ->
         # the microframes while it ran (no action from them: a transaction is out), then its answer
         {n, last} = elapsed(s, last)
-        {_, st} = ticks(route, st, n)
+        st = if n > 0, do: elem(uframes(route, st, n), 1), else: st
         answer = {2, 0, 0, 0, x >>> 8 &&& 0xFF, x >>> 16 &&& 0x3F, x >>> 22}
         {action, st} = Ctrl.ctrl_step({answer, route}, st)
         run(s, route, action, st, last)
@@ -344,9 +344,9 @@ defmodule EHLS.USBHost.Driver do
 
   defp run(s, route, {0, _, _}, st, last) do
     # waiting for the next microframe (a complete-split after a NYET): until one has passed, or 1 ms for sure when
-    # SOF does not run; then the microframes one at a time, up to the first that asks for something
+    # SOF does not run; all of them one event
     {n, last} = wait_uframe(s, last, s.hw.now_ms())
-    {action, st} = ticks(route, st, n)
+    {action, st} = uframes(route, st, n)
     run(s, route, action, st, last)
   end
 
@@ -375,13 +375,8 @@ defmodule EHLS.USBHost.Driver do
     end
   end
 
-  # n microframe events, up to the first whose action is not a wait: {that action, or the last's, state}
-  defp ticks(_route, st, 0), do: {{0, nil, nil}, st}
-
-  defp ticks(route, st, n) do
-    {action, st} = Ctrl.ctrl_step({{3, 0, 0, 0, 0, 0, 0}, route}, st)
-    if n <= 1 or elem(action, 0) != 0, do: {action, st}, else: ticks(route, st, n - 1)
-  end
+  # n microframes passed (n >= 1), one event of the step
+  defp uframes(route, st, n), do: Ctrl.ctrl_step({{3, 0, 0, n, 0, 0, 0}, route}, st)
 
   # ---- enumeration, directly or behind a USB 2.0 hub ----
 
@@ -401,10 +396,13 @@ defmodule EHLS.USBHost.Driver do
     end
   end
 
-  # the device at address 0 gets addr: {:ok, dev, cfg} or {:error, step}
+  # the device at address 0 gets addr (the route of addr as at 0): {:ok, dev, cfg} or {:error, step}
   defp enumerate_at(s, addr, base, cfg_max) do
-    with {_, {:ok, first}} when byte_size(first) >= 8 <-
-           {base + 1, ctrl_in_raw(s, 0, setup_pkt(0x80, 6, 0x0100, 0, 64), 64)},
+    # the first 8 bytes of the device descriptor: one packet whatever EP0's size; its byte 7 (EP0's size) is the
+    # route's from then on, at address 0 and at addr
+    with {_, {:ok, first}} when byte_size(first) == 8 <-
+           {base + 1, ctrl_in_raw(s, 0, setup_pkt(0x80, 6, 0x0100, 0, 8), 8)},
+         s = set_route(s, addr, put_elem(route(s, addr), 0, :binary.at(first, 7))),
          # no error check here: when only the status stage got lost, the device already moved to addr and the
          # retries at address 0 time out; the next step tells whether it answers there
          _ = ctrl_out_raw(s, 0, setup_pkt(0x00, 5, addr, 0, 0)),

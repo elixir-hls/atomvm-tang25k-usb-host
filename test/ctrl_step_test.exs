@@ -144,4 +144,19 @@ defmodule CtrlStepTest do
     assert elem(reply, 0) == 4
     _ = @ack
   end
+
+  test "microframes as one event of n: the NAK limit counted by n, a NAK after 4000 of them ends the transfer" do
+    alias EHLS.USBHost.Ctrl
+    idle = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+    r = route()
+    # the request: SETUP out; its NAK: asked again
+    {{1, {0, _, _, 8, _, _}, _}, st} = Ctrl.ctrl_step({{1, 1, 5, 18, 0, 0, 0}, r}, idle)
+    {{1, {0, _, _, 8, _, _}, _}, st} = Ctrl.ctrl_step({{2, 0, 0, 0, 0x5A, 0, 0}, r}, st)
+    # 3999 microframes in one event: no action, the next NAK asked again
+    {{0, _, _}, st} = Ctrl.ctrl_step({{3, 0, 0, 3999, 0, 0, 0}, r}, st)
+    {{1, _, _}, st} = Ctrl.ctrl_step({{2, 0, 0, 0, 0x5A, 0, 0}, r}, st)
+    # one more: 500 ms; the next NAK ends it, -EAGAIN in the SETUP stage
+    {{0, _, _}, st} = Ctrl.ctrl_step({{3, 0, 0, 1, 0, 0, 0}, r}, st)
+    assert {{2, _, {2, 0, 1, 0x5A, _, _, _}}, _} = Ctrl.ctrl_step({{2, 0, 0, 0, 0x5A, 0, 0}, r}, st)
+  end
 end

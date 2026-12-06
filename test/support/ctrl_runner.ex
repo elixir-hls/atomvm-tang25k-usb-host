@@ -43,14 +43,14 @@ defmodule CtrlRunner do
 
       0 ->
         # waiting (a complete-split at the next microframe)
-        {action, state} = Ctrl.ctrl_step({{3, 0, 0, 0, 0, 0, 0}, route}, state)
+        {action, state} = Ctrl.ctrl_step({{3, 0, 0, 1, 0, 0, 0}, route}, state)
         loop(action, state, dev, tx, rx, route, n + 1, xs)
     end
   end
 
   defp tick(state, route, n) do
     if rem(n, @per_tick) == @per_tick - 1,
-      do: Ctrl.ctrl_step({{3, 0, 0, 0, 0, 0, 0}, route}, state),
+      do: Ctrl.ctrl_step({{3, 0, 0, 1, 0, 0, 0}, route}, state),
       else: {{0, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0}}, state}
   end
 

@@ -9,7 +9,9 @@ defmodule EHLS.USBHost.Ctrl do
       packet is in `tx_buf` at 0 and an OUT's data after it, at 8 (so `len` <= 504); an IN's data is gathered in
       `rx_buf` from 0;
     * `ev` 2, the engine's answer to the transaction asked for last: `pid`, `flags` (XF_*), `rx_len`;
-    * `ev` 3, a microframe (SOF): the NAK limit (500 ms) and the time between complete-splits are counted in them.
+    * `ev` 3, microframes passed: `len` of them (at least 1; 1 at each SOF, more from a CPU that looks now and
+      then). The NAK limit (500 ms) is counted in them; a complete-split waiting for the next microframe goes out
+      at this event.
 
   The route is the address's, a level the driver sets: `{mps0, hub, port, ls}` (`mps0` 0 = 64; `hub` 0 = no
   split: else a full- or low-speed device behind that high-speed hub's port, each transaction a start-split and
@@ -166,7 +168,7 @@ defmodule EHLS.USBHost.Ctrl do
     errors2 = if result == 1 and is_err == 1, do: (errors + 1) &&& 0xFF, else: errors
     lp2 = if result == 1, do: pid, else: last_pid
     lf2 = if result == 1, do: rflags, else: last_flags
-    deadline_t = if ev == 3 and deadline > 0, do: deadline - 1, else: deadline
+    deadline_t = if ev == 3, do: (if rlen >= deadline, do: 0, else: deadline - rlen), else: deadline
     cs_left2 = if cs_nyet == 1, do: cs_left - 1, else: cs_left
 
     # the next transaction: a request's SETUP, a try again of the transfer, the next packet, the same packet
