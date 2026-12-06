@@ -143,22 +143,24 @@ defmodule EHLS.USBHost.Control do
   # fields; {frame, n} of sof_frame; a write of sof_ctrl {occurs, {on, n}}, taken when no bus reset is under way;
   # {cmd, n, acked} of reset_cmd (SE0's time [15:0], the time after the chirp [31:16], in us), started as a register
   # access is (when idle, n neither the acked one nor the one started last) and answered at its end with {1, n};
-  # seq_done of the register access. The phases: 0 idle, 1 SE0 asked for (chirp armed), 2 SE0 (chirp armed), 3 the
-  # chirp disarmed, 4 high speed asked for; at its end SOF on and frame 0 loaded (a frame written in that cycle is
-  # loaded in the next). Outputs: {chirp_arm, min_pairs, seg_len, sof_en, frame_load, frame_init, seq_req, seq_addr,
+  # seq_done of the register access; f_valid, an SOF offered to the link or being sent. The phases: 0 idle, 1 SE0
+  # asked for (chirp armed) once no SOF is offered or sent (SOF is off from the start), 2 SE0 (chirp armed), 3 the
+  # chirp disarmed, 4 high speed asked for; at its end SOF on and frame 0 loaded (SOF was off throughout). A frame
+  # the CPU writes is loaded when no SOF is offered or sent (its bytes are the frame register's). Outputs: {chirp_arm, min_pairs, seg_len, sof_en, frame_load, frame_init, seq_req, seq_addr,
   # seq_wdata, answer}
-  defhls bus_step({{arm, pairs, seg}, {frame, fnum}, {sof_occ, {sof_on, _sn}}, {rcmd, rn, racked}, seq_done} ::
-                    {{u1, u3, u16}, {u11, u16}, {u1, {u1, u16}}, {u32, u16, u16}, u1},
+  defhls bus_step({{arm, pairs, seg}, {frame, fnum}, {sof_occ, {sof_on, _sn}}, {rcmd, rn, racked}, seq_done, f_valid} ::
+                    {{u1, u3, u16}, {u11, u16}, {u1, {u1, u16}}, {u32, u16, u16}, u1, u1},
                   {fsynced, flast, sof, phase, timer, tail, started_ok, started, answer} ::
                     {u1, u16, u1, u3, u24, u24, u1, u16, u17}) ::
            {{u1, u3, u16, u1, u1, u11, u1, u6, u8, u17}, {u1, u16, u1, u3, u24, u24, u1, u16, u17}} do
-    cpu_load = if fsynced == 0 or fnum != flast, do: 1, else: 0
+    hs_done = if phase == 4 and seq_done == 1, do: 1, else: 0
+    cpu_load = if (fsynced == 0 or fnum != flast) and f_valid == 0 and hs_done == 0, do: 1, else: 0
     fresh = if started_ok == 1 and rn == started, do: 0, else: 1
     begin = if phase == 0 and fresh == 1 and rn != racked, do: 1, else: 0
     # us to ULPI clocks (60 MHz)
     se0 = ((rcmd &&& 0xFFFF) <<< 6) - ((rcmd &&& 0xFFFF) <<< 2)
     hs_wait = ((rcmd >>> 16) <<< 6) - ((rcmd >>> 16) <<< 2)
-    hs_done = if phase == 4 and seq_done == 1, do: 1, else: 0
+    se0_go = if phase == 1 and f_valid == 0, do: 1, else: 0
 
     {phase2, timer2, tail2} =
       case phase do
@@ -175,11 +177,11 @@ defmodule EHLS.USBHost.Control do
     sof2 = if begin == 1, do: 0, else: (if hs_done == 1, do: 1, else: sof1)
     answer2 = if hs_done == 1, do: (1 <<< 16) ||| started, else: answer
     seq_arm = if phase == 1 or phase == 2, do: 1, else: 0
-    seq_req = if phase == 1 or phase == 4, do: 1, else: 0
+    seq_req = if se0_go == 1 or phase == 4, do: 1, else: 0
     seq_wdata = if phase == 4, do: 0x40, else: 0x50
     load = cpu_load ||| hs_done
     init = if hs_done == 1, do: 0, else: frame
-    {fsynced2, flast2} = if hs_done == 1, do: {fsynced, flast}, else: {1, fnum}
+    {fsynced2, flast2} = if cpu_load == 1, do: {1, fnum}, else: {fsynced, flast}
 
     {{arm ||| seq_arm, pairs, seg, sof2, load, init, seq_req, 0x04, seq_wdata, answer2},
      {fsynced2, flast2, sof2, phase2, timer2, tail2, ok2, started2, answer2}}
@@ -311,7 +313,7 @@ defmodule EHLS.USBHost.Control do
        |> cdc(:ulpi, mode: :fifo, buffer: 4, overflow: :drop)
        |> to_clocked(:ulpi, initial: 0),
        {input(:reset_cmd), resets, input(:reset_acked)} |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot),
-       input(:seq_done, clock: :ulpi)}
+       input(:seq_done, clock: :ulpi), input(:f_valid, clock: :ulpi)}
       |> to_clocked(:ulpi)
       |> transform({0, 0, 0, 0, 0, 0, 0, 0, 0}, &bus_step/2)
 
