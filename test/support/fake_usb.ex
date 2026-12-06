@@ -49,7 +49,9 @@ defmodule FakeUSB do
       # switches a test sets (Agent.update): every transaction NAKed; the engine finishing `hang` more
       # transactions, then none
       nak: false,
-      hang: nil
+      hang: nil,
+      # the next `nyet` complete-splits answered NYET, 3 microframes passing with each
+      nyet: 0
     }
 
     {:ok, pid} = Agent.start_link(fn -> state end)
@@ -160,15 +162,21 @@ defmodule FakeUSB do
         {{0, 1, <<>>}, s}
 
       name ->
-        if s.split != 0 and Bitwise.band(s.split, 2) == 0 do
-          # a start-split: the hub's TT takes it; the complete-split gets the answer
-          {{@ack, 0, <<>>}, %{s | eps: Map.update!(s.eps, name, &Map.put(&1, :pending, {kind, data1, out}))}}
-        else
-          {kind, data1, out} =
-            if s.split != 0, do: Map.fetch!(s.eps[name], :pending), else: {kind, data1, out}
+        cond do
+          s.split != 0 and Bitwise.band(s.split, 2) == 0 ->
+            # a start-split: the hub's TT takes it; the complete-split gets the answer
+            {{@ack, 0, <<>>}, %{s | eps: Map.update!(s.eps, name, &Map.put(&1, :pending, {kind, data1, out}))}}
 
-          {answer, ep, s} = ep0(s, name, s.eps[name], kind, data1, out)
-          {answer, %{s | eps: Map.put(s.eps, name, ep)}}
+          s.split != 0 and s.nyet > 0 ->
+            # a complete-split too early: NYET, and time passes
+            {{0x96, 0, <<>>}, tick(%{s | nyet: s.nyet - 1}, 3)}
+
+          true ->
+            {kind, data1, out} =
+              if s.split != 0, do: Map.fetch!(s.eps[name], :pending), else: {kind, data1, out}
+
+            {answer, ep, s} = ep0(s, name, s.eps[name], kind, data1, out)
+            {answer, %{s | eps: Map.put(s.eps, name, ep)}}
         end
     end
   end

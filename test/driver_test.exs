@@ -107,6 +107,30 @@ defmodule DriverTest do
     assert length(FakeUSB.log(fake)) < 3000
   end
 
+  test "a device that NAKs with SOF running: 500 ms of microframes before -EAGAIN, not fewer" do
+    {fake, drv} = start(%{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg})
+    :ok = GenServer.call(drv, :bus_reset)
+    {:ok, 1, _} = GenServer.call(drv, :enumerate)
+    Agent.update(fake, &%{&1 | nak: true})
+    t0 = Agent.get(fake, & &1.ms)
+    assert {:error, {-11, 1, 0x5A}} == GenServer.call(drv, {:ctrl_in, 1, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
+    # the fake's time in microframes: 4000 for 500 ms
+    elapsed = Agent.get(fake, & &1.ms) - t0
+    assert elapsed >= 4000 and elapsed < 4400
+  end
+
+  test "complete-splits answered NYET, microframes passing: the retries go out and the transfer ends" do
+    {fake, drv} =
+      start({:hub, %{1 => %{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg},
+                     2 => %{speed: :full, desc: @speaker_desc, cfg: @speaker_cfg}}})
+
+    :ok = GenServer.call(drv, :bus_reset)
+    {:ok, 2, _} = GenServer.call(drv, :enumerate)
+    Agent.update(fake, &%{&1 | nyet: 3})
+    assert {:ok, @speaker_desc} == GenServer.call(drv, {:ctrl_in, 3, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
+    assert Agent.get(fake, & &1.nyet) == 0
+  end
+
   test "the engine never finishing: -ETIMEDOUT with the stage and the last PID" do
     {fake, drv} = start(%{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg})
     :ok = GenServer.call(drv, :bus_reset)

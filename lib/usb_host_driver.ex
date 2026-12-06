@@ -306,7 +306,7 @@ defmodule EHLS.USBHost.Driver do
     s.hw.tx_write(0, setup <> data)
     d = if dir == :in, do: 1, else: 0
     {action, st} = Ctrl.ctrl_step({{1, d, addr, len, 0, 0, 0}, route}, @ctrl_idle)
-    run(s, route, action, st, clock(s))
+    run(s, route, action, st, clock_start(s))
   end
 
   defp run(_s, _route, {2, _xact, reply}, _st, _last) do
@@ -328,8 +328,9 @@ defmodule EHLS.USBHost.Driver do
 
     case poll(s, :xfer_stat, 1, 2) do
       {:ok, x} ->
+        # the microframes while it ran (no action from them: a transaction is out), then its answer
         {n, last} = elapsed(s, last)
-        st = tick(route, st, n)
+        {_, st} = ticks(route, st, n)
         answer = {2, 0, 0, 0, x >>> 8 &&& 0xFF, x >>> 16 &&& 0x3F, x >>> 22}
         {action, st} = Ctrl.ctrl_step({answer, route}, st)
         run(s, route, action, st, last)
@@ -342,33 +343,45 @@ defmodule EHLS.USBHost.Driver do
   end
 
   defp run(s, route, {0, _, _}, st, last) do
-    # waiting for the next microframe (a complete-split after a NYET): until SOF counts one, or 1 ms has passed
-    # for sure when SOF does not run; the microframes since, the last one the event that answers
-    {n, last} = wait_uframe(s, last, elem(last, 1))
-    {action, st} = Ctrl.ctrl_step({{3, 0, 0, 0, 0, 0, 0}, route}, tick(route, st, n - 1))
+    # waiting for the next microframe (a complete-split after a NYET): until one has passed, or 1 ms for sure when
+    # SOF does not run; then the microframes one at a time, up to the first that asks for something
+    {n, last} = wait_uframe(s, last, s.hw.now_ms())
+    {action, st} = ticks(route, st, n)
     run(s, route, action, st, last)
   end
 
-  # {SOF count, ms}: the time the step's microframes are counted from
-  defp clock(s), do: {sof_sent(s), s.hw.now_ms()}
+  # The step's time: {SOF count last read, SOF microframes since the transfer's start, ms at its start, microframes
+  # given to the step}. Elapsed is the larger of the two counts from the start (SOF's, or the clock's at 8 a
+  # millisecond when SOF has stopped), so neither is counted twice.
+  defp clock_start(s), do: {sof_sent(s), 0, s.hw.now_ms(), 0}
 
-  # the microframes since last: the SOF count's, or the clock's (8 a millisecond) when SOF has stopped
-  defp elapsed(s, {sof0, ms0}) do
-    {sof, ms} = clock(s)
-    {min(max((sof - sof0) &&& 0xFFFF, (ms - ms0) * 8), 4000), {sof, ms}}
+  # {microframes not given to the step yet, the time}
+  defp elapsed(s, {sof_last, sof_acc, ms0, given}) do
+    sof = sof_sent(s)
+    sof_acc = sof_acc + ((sof - sof_last) &&& 0xFFFF)
+    total = max(sof_acc, (s.hw.now_ms() - ms0) * 8)
+    n = min(max(total - given, 0), 4000)
+    {n, {sof, sof_acc, ms0, given + n}}
   end
 
   defp wait_uframe(s, last, ms_start) do
     {n, now} = elapsed(s, last)
 
     cond do
-      elem(now, 0) != elem(last, 0) or elem(now, 1) >= ms_start + 2 -> {max(n, 1), now}
-      true -> wait_uframe(s, last, ms_start)
+      n > 0 -> {n, now}
+      # no SOF and the clock still behind what was given: one microframe after 1 ms or more
+      s.hw.now_ms() >= ms_start + 2 -> {1, put_elem(now, 3, elem(now, 3) + 1)}
+      true -> wait_uframe(s, now, ms_start)
     end
   end
 
-  defp tick(_route, st, 0), do: st
-  defp tick(route, st, n), do: tick(route, elem(Ctrl.ctrl_step({{3, 0, 0, 0, 0, 0, 0}, route}, st), 1), n - 1)
+  # n microframe events, up to the first whose action is not a wait: {that action, or the last's, state}
+  defp ticks(_route, st, 0), do: {{0, nil, nil}, st}
+
+  defp ticks(route, st, n) do
+    {action, st} = Ctrl.ctrl_step({{3, 0, 0, 0, 0, 0, 0}, route}, st)
+    if n <= 1 or elem(action, 0) != 0, do: {action, st}, else: ticks(route, st, n - 1)
+  end
 
   # ---- enumeration, directly or behind a USB 2.0 hub ----
 
