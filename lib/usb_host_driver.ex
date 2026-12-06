@@ -361,24 +361,29 @@ defmodule EHLS.USBHost.Driver do
 
   # The step's time is the package's microframe count (uframe), counted on the ULPI clock whether SOF runs or not:
   # one source, read now and then, its difference since the last read given to the step as one event.
-  defp uframe(s), do: s.hw.read(:uframe) &&& 0xFFFF
+  defp uframe(s), do: s.hw.read(:uframe) &&& 0xFFFFFFFF
 
   # {microframes since last, the count now}
   defp elapsed(s, last) do
     now = uframe(s)
-    {(now - last) &&& 0xFFFF, now}
+    {(now - last) &&& 0xFFFFFFFF, now}
   end
 
   # until a microframe has passed, or :timeout when the count stands still past the deadline (ms)
   defp wait_uframe(s, last, deadline) do
+    # the time before the count: a count still standing after the deadline stood all that time (a pause of the
+    # process between the two reads cannot make a moving count look still)
+    late = s.hw.now_ms() > deadline
+
     case elapsed(s, last) do
-      {0, _} -> if s.hw.now_ms() > deadline, do: :timeout, else: wait_uframe(s, last, deadline)
+      {0, _} -> if late, do: :timeout, else: wait_uframe(s, last, deadline)
       found -> found
     end
   end
 
   # n microframes passed (n >= 1), one event of the step
-  defp uframes(route, st, n), do: Ctrl.ctrl_step({{3, 0, 0, n, 0, 0, 0}, route}, st)
+  # (at most 65535 in the event: past the NAK limit's 4000 anyway)
+  defp uframes(route, st, n), do: Ctrl.ctrl_step({{3, 0, 0, min(n, 0xFFFF), 0, 0, 0}, route}, st)
 
   # ---- enumeration, directly or behind a USB 2.0 hub ----
 

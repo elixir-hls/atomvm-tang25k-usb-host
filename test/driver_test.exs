@@ -150,6 +150,14 @@ defmodule DriverTest do
     assert {:error, {-116, 1, 0}} == GenServer.call(drv, {:ctrl_in, 3, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
   end
 
+  test "a pause of the CPU longer than 16 bits of microframes (8.2 s) with a NAK pending: -EAGAIN" do
+    {fake, drv} = start(%{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg})
+    :ok = GenServer.call(drv, :bus_reset)
+    {:ok, 1, _} = GenServer.call(drv, :enumerate)
+    Agent.update(fake, &%{&1 | script: [{:nak, 65536}, {:nak, 0}]})
+    assert {:error, {-11, 1, 0x5A}} == GenServer.call(drv, {:ctrl_in, 1, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
+  end
+
   test "the engine never finishing: -ETIMEDOUT with the stage and the last PID" do
     {fake, drv} = start(%{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg})
     :ok = GenServer.call(drv, :bus_reset)

@@ -100,7 +100,7 @@ defmodule FakeUSB do
     Agent.get_and_update(pid, fn s ->
       s = s |> tick(1) |> late()
 
-      {(if s.frozen, do: s.frozen_at, else: s.ms) &&& 0xFFFF, s}
+      {(if s.frozen, do: s.frozen_at, else: s.ms) &&& 0xFFFFFFFF, s}
     end)
   end
   def read(pid, reg), do: Agent.get(pid, &Map.get(&1.regs, reg, 0))

@@ -127,7 +127,7 @@ defmodule EHLS.USBHost do
       bulk_err: {:register, :r, 32},
       link_dbg: {:register, :r, 16},
       # microframes (125 us) counted on the ULPI clock, SOF on or off: the driver's time for a transfer
-      uframe: {:register, :r, 16},
+      uframe: {:register, :r, 32},
       # the packet buffers, the window usbh_mem
       tx_buf: {:memory, :w, :u8, 512},
       rx_buf: {:memory, :r, :u8, 512, at: 0x800},
