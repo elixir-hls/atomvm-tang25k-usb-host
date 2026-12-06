@@ -193,9 +193,9 @@ module ehls_usb_host_sof_compare_usb_sof__wire_10(
     _GEN_8[4] ^ arg8[9] ? {_GEN_8[3:0] ^ 4'h2, 1'h1} : {_GEN_8[3:0], 1'h0};
   wire [4:0]  _GEN_10 =
     _GEN_9[4] ^ arg8[10] ? {_GEN_9[3:0] ^ 4'h2, 1'h1} : {_GEN_9[3:0], 1'h0};
-  wire        _GEN_11 = arg0[0] | ~(arg1[0]);
+  wire        _GEN_11 = arg0[0] | ~(arg1[0]) & ~(arg14[0]) & ~(arg15[0]);
   wire [15:0] _GEN_12 = arg11[15:0] + 16'h1;
-  wire        _GEN_13 = ~(arg17[0]) | _GEN_12 == arg4[15:0];
+  wire        _GEN_13 = arg1[0] & (~(arg17[0]) | _GEN_12 == arg4[15:0]);
   wire        _GEN_14 = arg15[0] & (arg6[0] | arg7[0]);
   assign value0 = {63'h0, _GEN};
   assign value1 =
@@ -230,7 +230,8 @@ module ehls_usb_host_sof_compare_usb_sof__wire_10(
     {48'h0, _GEN_11 | ~(_GEN_13 & _GEN) ? arg13[15:0] : arg13[15:0] + 16'h1};
   assign value15 =
     {63'h0,
-     ~_GEN_11 & (_GEN_14 & ~(arg6[0]) | ~(arg5[0]) & (_GEN_13 & ~_GEN | arg14[0]))};
+     ~_GEN_11
+       & (~_GEN_14 | arg6[0] ? ~(arg5[0]) & (_GEN_13 & ~_GEN | arg14[0]) : arg1[0])};
   assign value16 = {63'h0, ~_GEN_11 & ~_GEN_14 & (arg5[0] | arg15[0])};
   assign value17 =
     {62'h0, _GEN_11 | _GEN_14 ? 2'h0 : arg5[0] ? arg16[1:0] + 2'h1 : arg16[1:0]};

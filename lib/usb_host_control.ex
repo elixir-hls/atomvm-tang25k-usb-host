@@ -14,8 +14,9 @@ defmodule EHLS.USBHost.Control do
   #   * the bus reset (reset_cmd: SE0's time, then the time from the chirp's end to high speed, in us), a step on the
   #     ULPI clock with deadlines the CPU cannot keep: the host's chirp armed, SE0 (Function Control 0x50), the chirp
   #     disarmed before the end, high speed (0x40), then SOF from frame 0 at once (3 ms of idle bus is a suspend).
-  #     Its PHY register writes go before the CPU's. reset_stat: done when the last reset_cmd written has finished;
-  #   * the SOF: on and off by each write of sof_ctrl, on at the end of a bus reset; sof_frame loaded once for each
+  #     Its PHY register writes go before the CPU's. reset_cmd has the commands' ack: the newest written runs once,
+  #     also when written during another; reset_stat: done when it has finished (kept through the PHY's reset);
+  #   * the SOF: on and off by each write of sof_ctrl (not during a bus reset), on at the end of a bus reset; sof_frame loaded once for each
   #     write, once after the clock's reset, and as 0 at the end of a bus reset;
   #   * a setting (chirp_ctrl, bulk_ctrl; sof_ctrl, a bit): :snapshot, its fields on the wires;
   #   * a status (chirp_stat, sof_stat, the bulk counters, link_dbg, the last RX CMD): packed on the ULPI clock,
@@ -139,55 +140,67 @@ defmodule EHLS.USBHost.Control do
   end
 
   # the bus reset, the chirp's arming, the SOF on and off, its frame number, on the ULPI clock. Inputs: chirp_ctrl's
-  # fields; {frame, n} of sof_frame; a write of sof_ctrl {occurs, {on, n}}; a write of reset_cmd {occurs, {cmd, n}}
-  # (SE0's time [15:0], the time after the chirp [31:16], in us); seq_done of the register access. The phases: 0
-  # idle, 1 SE0 asked for (chirp armed), 2 SE0 (chirp armed), 3 the chirp disarmed, 4 high speed asked for. Outputs:
-  # {chirp_arm, min_pairs, seg_len, sof_en, frame_load, frame_init, seq_req, seq_addr, seq_wdata, the last reset_cmd
-  # finished}
-  defhls bus_step({{arm, pairs, seg}, {frame, fnum}, {sof_occ, {sof_on, _sn}}, {rst_occ, {rcmd, rn}}, seq_done} ::
-                    {{u1, u3, u16}, {u11, u16}, {u1, {u1, u16}}, {u1, {u32, u16}}, u1},
-                  {fsynced, flast, sof, phase, timer, tail, cur, finished} ::
-                    {u1, u16, u1, u3, u24, u24, u16, u16}) ::
-           {{u1, u3, u16, u1, u1, u11, u1, u6, u8, u16}, {u1, u16, u1, u3, u24, u24, u16, u16}} do
+  # fields; {frame, n} of sof_frame; a write of sof_ctrl {occurs, {on, n}}, taken when no bus reset is under way;
+  # {cmd, n, acked} of reset_cmd (SE0's time [15:0], the time after the chirp [31:16], in us), started as a register
+  # access is (when idle, n neither the acked one nor the one started last) and answered at its end with {1, n};
+  # seq_done of the register access. The phases: 0 idle, 1 SE0 asked for (chirp armed), 2 SE0 (chirp armed), 3 the
+  # chirp disarmed, 4 high speed asked for; at its end SOF on and frame 0 loaded (a frame written in that cycle is
+  # loaded in the next). Outputs: {chirp_arm, min_pairs, seg_len, sof_en, frame_load, frame_init, seq_req, seq_addr,
+  # seq_wdata, answer}
+  defhls bus_step({{arm, pairs, seg}, {frame, fnum}, {sof_occ, {sof_on, _sn}}, {rcmd, rn, racked}, seq_done} ::
+                    {{u1, u3, u16}, {u11, u16}, {u1, {u1, u16}}, {u32, u16, u16}, u1},
+                  {fsynced, flast, sof, phase, timer, tail, started_ok, started, answer} ::
+                    {u1, u16, u1, u3, u24, u24, u1, u16, u17}) ::
+           {{u1, u3, u16, u1, u1, u11, u1, u6, u8, u17}, {u1, u16, u1, u3, u24, u24, u1, u16, u17}} do
     cpu_load = if fsynced == 0 or fnum != flast, do: 1, else: 0
-    begin = if phase == 0 and rst_occ == 1, do: 1, else: 0
+    fresh = if started_ok == 1 and rn == started, do: 0, else: 1
+    begin = if phase == 0 and fresh == 1 and rn != racked, do: 1, else: 0
     # us to ULPI clocks (60 MHz)
     se0 = ((rcmd &&& 0xFFFF) <<< 6) - ((rcmd &&& 0xFFFF) <<< 2)
     hs_wait = ((rcmd >>> 16) <<< 6) - ((rcmd >>> 16) <<< 2)
     hs_done = if phase == 4 and seq_done == 1, do: 1, else: 0
 
-    {phase2, timer2, tail2, cur2} =
+    {phase2, timer2, tail2} =
       case phase do
-        0 -> if begin == 1, do: {1, se0, hs_wait, rn}, else: {0, timer, tail, cur}
-        1 -> if seq_done == 1, do: {2, timer, tail, cur}, else: {1, timer, tail, cur}
-        2 -> if timer == 0, do: {3, tail, tail, cur}, else: {2, timer - 1, tail, cur}
-        3 -> if timer == 0, do: {4, 0, tail, cur}, else: {3, timer - 1, tail, cur}
-        _ -> if seq_done == 1, do: {0, 0, tail, cur}, else: {4, 0, tail, cur}
+        0 -> if begin == 1, do: {1, se0, hs_wait}, else: {0, timer, tail}
+        1 -> if seq_done == 1, do: {2, timer, tail}, else: {1, timer, tail}
+        2 -> if timer == 0, do: {3, tail, tail}, else: {2, timer - 1, tail}
+        3 -> if timer == 0, do: {4, 0, tail}, else: {3, timer - 1, tail}
+        _ -> if seq_done == 1, do: {0, 0, tail}, else: {4, 0, tail}
       end
 
-    sof1 = if sof_occ == 1, do: sof_on, else: sof
+    ok2 = if begin == 1, do: 1, else: started_ok
+    started2 = if begin == 1, do: rn, else: started
+    sof1 = if sof_occ == 1 and phase == 0, do: sof_on, else: sof
     sof2 = if begin == 1, do: 0, else: (if hs_done == 1, do: 1, else: sof1)
-    finished2 = if hs_done == 1, do: cur, else: finished
+    answer2 = if hs_done == 1, do: (1 <<< 16) ||| started, else: answer
     seq_arm = if phase == 1 or phase == 2, do: 1, else: 0
     seq_req = if phase == 1 or phase == 4, do: 1, else: 0
     seq_wdata = if phase == 4, do: 0x40, else: 0x50
     load = cpu_load ||| hs_done
     init = if hs_done == 1, do: 0, else: frame
+    {fsynced2, flast2} = if hs_done == 1, do: {fsynced, flast}, else: {1, fnum}
 
-    {{arm ||| seq_arm, pairs, seg, sof2, load, init, seq_req, 0x04, seq_wdata, finished2},
-     {1, fnum, sof2, phase2, timer2, tail2, cur2, finished2}}
+    {{arm ||| seq_arm, pairs, seg, sof2, load, init, seq_req, 0x04, seq_wdata, answer2},
+     {fsynced2, flast2, sof2, phase2, timer2, tail2, ok2, started2, answer2}}
   end
 
-  defhls bus_outputs({arm, pairs, seg, sof, load, init, req, addr, wdata, _finished} ::
-                       {u1, u3, u16, u1, u1, u11, u1, u6, u8, u16}) :: {u1, u3, u16, u1, u1, u11, u1, u6, u8},
+  defhls bus_outputs({arm, pairs, seg, sof, load, init, req, addr, wdata, _answer} ::
+                       {u1, u3, u16, u1, u1, u11, u1, u6, u8, u17}) :: {u1, u3, u16, u1, u1, u11, u1, u6, u8},
          do: {arm, pairs, seg, sof, load, init, req, addr, wdata}
 
-  defhls bus_finished({_arm, _pairs, _seg, _sof, _load, _init, _req, _addr, _wdata, finished} ::
-                        {u1, u3, u16, u1, u1, u11, u1, u6, u8, u16}) :: u16,
-         do: finished
+  defhls bus_answer({_arm, _pairs, _seg, _sof, _load, _init, _req, _addr, _wdata, answer} ::
+                      {u1, u3, u16, u1, u1, u11, u1, u6, u8, u17}) :: u17,
+         do: answer
+
+  # in :sys, the last bus reset answered (its n)
+  defhls reset_answered(ans :: u17, kept :: u16) :: {u16, u16} do
+    k2 = if ans >>> 16 == 1, do: ans &&& 0xFFFF, else: kept
+    {k2, k2}
+  end
 
   # reset_stat: done[0], the last reset_cmd written has finished
-  defhls reset_status({issued, finished} :: {u16, u16}) :: u32, do: if(issued == finished, do: 1, else: 0)
+  defhls reset_status({issued, acked} :: {u16, u16}) :: u32, do: if(issued == acked, do: 1, else: 0)
 
   # chirp_ctrl: arm[0], min_pairs[6:4], seg_len[31:16]
   defhls chirp_fields(w :: u32) :: {u1, u3, u16}, do: {w &&& 1, (w >>> 4) &&& 7, (w >>> 16) &&& 0xFFFF}
@@ -297,21 +310,28 @@ defmodule EHLS.USBHost.Control do
        |> to_event(on: :change)
        |> cdc(:ulpi, mode: :fifo, buffer: 4, overflow: :drop)
        |> to_clocked(:ulpi, initial: 0),
-       {input(:reset_cmd), resets}
-       |> to_clocked(:sys)
-       |> to_event(on: :change)
-       |> cdc(:ulpi, mode: :fifo, buffer: 4, overflow: :drop)
-       |> to_clocked(:ulpi, initial: 0),
+       {input(:reset_cmd), resets, input(:reset_acked)} |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot),
        input(:seq_done, clock: :ulpi)}
       |> to_clocked(:ulpi)
-      |> transform({0, 0, 0, 0, 0, 0, 0, 0}, &bus_step/2)
+      |> transform({0, 0, 0, 0, 0, 0, 0, 0, 0}, &bus_step/2)
 
     bus |> bus_outputs()
     |> output([:chirp_arm, :chirp_min_pairs, :chirp_seg_len, :sof_en, :frame_load, :frame_init, :seq_req, :seq_addr,
                :seq_wdata])
 
-    finished = bus |> bus_finished() |> cdc(:sys, mode: :snapshot)
-    {resets, finished} |> to_clocked(:sys) |> reset_status() |> output(:reset_stat)
+    bus |> bus_answer() |> output(:reset_answer_u)
+    {resets, input(:reset_acked)} |> to_clocked(:sys) |> reset_status() |> output(:reset_stat)
+  end
+
+  # the ack: the last bus reset answered, kept in :sys
+  definstance bus_reset_answer, on: :fpga do
+    clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
+
+    input(:reset_answer_u, clock: :ulpi)
+    |> to_clocked(:ulpi)
+    |> cdc(:sys, mode: :snapshot)
+    |> transform(0, &reset_answered/2)
+    |> output(:reset_acked)
   end
 
   # the ULPI clock's cycles, counted from power-on (outside the domain's reset: the count goes on through it)

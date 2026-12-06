@@ -131,7 +131,7 @@ module tb_host_bench;
         end
     endtask
 
-    reg [31:0] v;
+    reg [31:0] v, w0;
     integer t;
 
     // progress on stdout, the log flushed, and a limit (20 ms of simulated time)
@@ -140,7 +140,7 @@ module tb_host_bench;
         $fflush(log);
     end
     initial begin
-        #20000000;
+        #40000000;
         $fdisplay(log, "watchdog");
         $fclose(log);
         $finish;
@@ -271,6 +271,41 @@ module tb_host_bench;
         v = 0;
         for (t = 0; t < 2000 && !v[8]; t = t + 1) wb_read(`CSR_REG_STAT, v);
         $fdisplay(log, "cpu ulpi read written in the reset: done %0d data %h", v[8], v[7:0]);
+
+`ifdef PKG
+        // ---- the package's bus reset (no line in the log unless it fails; the PHY's writes not logged) ----
+        phy_log = 0;
+        // a second reset_cmd written while the first is under way: it runs after it, then done
+        wb_write(`CSR_RESET_CMD, 40 | (10 << 16));
+        wait_sys(1000);
+        wb_read(`CSR_RESET_STAT, v);
+        if (v[0]) $fdisplay(log, "pkg: reset_stat done during a bus reset");
+        wb_write(`CSR_RESET_CMD, 40 | (10 << 16));
+        for (t = 0; t < 100000 && !v[0]; t = t + 1) wb_read(`CSR_RESET_STAT, v);
+        if (!v[0]) $fdisplay(log, "pkg: the second reset_cmd never done");
+        // a sof_ctrl written during a bus reset does not turn SOF on before its end
+        wb_write(`CSR_SOF_CTRL, 0);
+        wait_sys(100);
+        wb_read(`CSR_SOF_STAT, w0);
+        wb_write(`CSR_RESET_CMD, 300 | (10 << 16));
+        wb_write(`CSR_SOF_CTRL, 1);
+        wait_sys(12500);
+        wb_read(`CSR_SOF_STAT, v);
+        if (v[31:16] != w0[31:16]) $fdisplay(log, "pkg: SOF sent during a bus reset");
+        v = 0;
+        for (t = 0; t < 100000 && !v[0]; t = t + 1) wb_read(`CSR_RESET_STAT, v);
+        // done kept through the PHY's reset
+        wb_write(`CSR_CTRL, 1);
+        wait_sys(200);
+        wb_write(`CSR_CTRL, 0);
+        wait_sys(500);
+        wb_read(`CSR_RESET_STAT, v);
+        if (!v[0]) $fdisplay(log, "pkg: reset_stat not done after the PHY's reset");
+        wait_sys(2000);
+        wb_read(`CSR_RESET_STAT, v);
+        if (!v[0]) $fdisplay(log, "pkg: reset_stat not done after the PHY's reset");
+        phy_log = log;
+`endif
 
         $fdisplay(log, "end");
         $fclose(log);

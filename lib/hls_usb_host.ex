@@ -51,6 +51,8 @@ defmodule EHLS.USBHost do
     reg_answer_u: 25, reg_acked: 24, xfer_answer_u: 41, xfer_acked: 40,
     # the bus reset's PHY register writes, before the CPU's
     seq_req: 1, seq_addr: 6, seq_wdata: 8, seq_done: 1,
+    # the bus reset's answer on the ULPI clock and the last one kept in :sys (the ack)
+    reset_answer_u: 17, reset_acked: 16,
     tx_valid: 1, tx_data: 8, tx_last: 1, tx_ack: 1, tx_done: 1, tx_abort: 1,
     rxcmd: 8, rx_active: 1, rx_valid: 1, rx_data: 8, rx_end: 1, rx_err: 1, link_dbg_u: 16,
     # the transmit sources (chirp, SOF, transactions) and the mux's answers, a bit each
