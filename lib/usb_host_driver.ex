@@ -90,14 +90,17 @@ defmodule EHLS.USBHost.Driver do
     {:reply, reply, s}
   end
 
+  # arguments as the NIFs took them: integers (an address masked to 7 bits), binaries; else badarg in the caller
   def handle_call({:ctrl_in, addr, setup, len}, _from, s)
-      when byte_size(setup) == 8 and len >= 0 and len <= @ctrl_max,
-      do: {:reply, ctrl_in(s, addr, setup, len), s}
+      when is_integer(addr) and is_binary(setup) and byte_size(setup) == 8 and is_integer(len) and len >= 0 and
+             len <= @ctrl_max,
+      do: {:reply, ctrl_in(s, addr &&& 0x7F, setup, len), s}
 
   def handle_call({:ctrl_out, addr, setup, data}, _from, s)
-      when byte_size(setup) == 8 and byte_size(data) <= @ctrl_max do
+      when is_integer(addr) and is_binary(setup) and byte_size(setup) == 8 and is_binary(data) and
+             byte_size(data) <= @ctrl_max do
     reply =
-      case ctrl(s, :out, addr, setup, byte_size(data), data) do
+      case ctrl(s, :out, addr &&& 0x7F, setup, byte_size(data), data) do
         {:ok, n, _stage, _pid} when n == byte_size(data) -> :ok
         # fewer bytes taken than sent
         {:ok, n, stage, pid} -> {:error, {n, stage, pid}}
@@ -109,15 +112,17 @@ defmodule EHLS.USBHost.Driver do
 
   def handle_call({:route, addr, route}, _from, s), do: {:reply, :ok, set_route(s, addr, route)}
 
-  def handle_call({op, _, _, _}, _from, s) when op in [:ctrl_in, :ctrl_out], do: {:reply, :badarg, s}
-
-  def handle_call({:bulk_in_start, addr, ep, data1_first}, _from, s) do
-    cfg = if(data1_first, do: 2, else: 0) ||| (ep &&& 0xF) <<< 4 ||| (addr &&& 0x7F) <<< 8 ||| @bulk_nak_gap <<< 16
+  def handle_call({:bulk_in_start, addr, ep, data1_first}, _from, s) when is_integer(addr) and is_integer(ep) do
+    # DATA1 first only for true, as the NIF had it
+    cfg = if(data1_first == true, do: 2, else: 0) ||| (ep &&& 0xF) <<< 4 ||| (addr &&& 0x7F) <<< 8 ||| @bulk_nak_gap <<< 16
     # the fields first, then en (the engine takes them when en rises)
     s.hw.write(:bulk_ctrl, cfg)
     s.hw.write(:bulk_ctrl, cfg ||| 1)
     {:reply, :ok, %{s | bulk_cfg: cfg}}
   end
+
+  def handle_call({op, _, _, _}, _from, s) when op in [:ctrl_in, :ctrl_out, :bulk_in_start],
+    do: {:reply, :badarg, s}
 
   def handle_call(:bulk_in_stop, _from, s) do
     s.hw.write(:bulk_ctrl, s.bulk_cfg)
@@ -301,7 +306,7 @@ defmodule EHLS.USBHost.Driver do
     s.hw.tx_write(0, setup <> data)
     d = if dir == :in, do: 1, else: 0
     {action, st} = Ctrl.ctrl_step({{1, d, addr, len, 0, 0, 0}, route}, @ctrl_idle)
-    run(s, route, action, st, sof_sent(s))
+    run(s, route, action, st, clock(s))
   end
 
   defp run(_s, _route, {2, _xact, reply}, _st, _last) do
@@ -323,45 +328,47 @@ defmodule EHLS.USBHost.Driver do
 
     case poll(s, :xfer_stat, 1, 2) do
       {:ok, x} ->
-        {st, last} = microframes(s, route, st, last)
+        {n, last} = elapsed(s, last)
+        st = tick(route, st, n)
         answer = {2, 0, 0, 0, x >>> 8 &&& 0xFF, x >>> 16 &&& 0x3F, x >>> 22}
         {action, st} = Ctrl.ctrl_step({answer, route}, st)
         run(s, route, action, st, last)
 
       :timeout ->
-        # the engine did not finish (no ULPI clock?)
+        # the engine did not finish (no ULPI clock?): the stage and the last PID the step had
         stage = elem(st, 0)
-        {:error, {@etimedout, if(stage == 4, do: 2, else: stage), 0}}
+        {:error, {@etimedout, if(stage == 4, do: 2, else: stage), elem(st, 13)}}
     end
   end
 
   defp run(s, route, {0, _, _}, st, last) do
-    # waiting for the next microframe (a complete-split after a NYET)
-    now = wait_sof(s, last, 0)
-    {action, st} = Ctrl.ctrl_step({{3, 0, 0, 0, 0, 0, 0}, route}, st)
-    run(s, route, action, st, now)
+    # waiting for the next microframe (a complete-split after a NYET): until SOF counts one, or 1 ms has passed
+    # for sure when SOF does not run; the microframes since, the last one the event that answers
+    {n, last} = wait_uframe(s, last, elem(last, 1))
+    {action, st} = Ctrl.ctrl_step({{3, 0, 0, 0, 0, 0, 0}, route}, tick(route, st, n - 1))
+    run(s, route, action, st, last)
   end
 
-  # the microframes since last, each an event of the step (none of them asks for a transaction here: one is out)
-  defp microframes(s, route, st, last) do
-    now = sof_sent(s)
-    n = min((now - last) &&& 0xFFFF, 4000)
-    {tick(route, st, n), now}
+  # {SOF count, ms}: the time the step's microframes are counted from
+  defp clock(s), do: {sof_sent(s), s.hw.now_ms()}
+
+  # the microframes since last: the SOF count's, or the clock's (8 a millisecond) when SOF has stopped
+  defp elapsed(s, {sof0, ms0}) do
+    {sof, ms} = clock(s)
+    {min(max((sof - sof0) &&& 0xFFFF, (ms - ms0) * 8), 4000), {sof, ms}}
+  end
+
+  defp wait_uframe(s, last, ms_start) do
+    {n, now} = elapsed(s, last)
+
+    cond do
+      elem(now, 0) != elem(last, 0) or elem(now, 1) >= ms_start + 2 -> {max(n, 1), now}
+      true -> wait_uframe(s, last, ms_start)
+    end
   end
 
   defp tick(_route, st, 0), do: st
   defp tick(route, st, n), do: tick(route, elem(Ctrl.ctrl_step({{3, 0, 0, 0, 0, 0, 0}, route}, st), 1), n - 1)
-
-  defp wait_sof(s, last, n) do
-    now = sof_sent(s)
-
-    cond do
-      now != last -> now
-      # SOF not running: count one after a while
-      n > 200 -> last
-      true -> wait_sof(s, last, n + 1)
-    end
-  end
 
   # ---- enumeration, directly or behind a USB 2.0 hub ----
 
@@ -538,7 +545,8 @@ defmodule EHLS.USBHost.Driver do
   end
 
   # each connected port: the first high-speed device at address 2, the first full / low-speed one at 3 (its
-  # configuration descriptor up to 512 bytes, rx_buf's size). step: the last one tried.
+  # configuration descriptor up to 510 bytes: the engine writes a packet's CRC after its data in rx_buf, modulo
+  # 512). step: the last one tried.
   defp ports(s, nports, _conn, p, hs, _fs, step) when p > nports, do: {hs, step, s}
 
   defp ports(s, nports, conn, p, hs, fs, step) do
@@ -579,7 +587,7 @@ defmodule EHLS.USBHost.Driver do
           # both address 0 and the new one go through the hub's TT from the start
           s = s |> set_route(0, {8, @hub_addr, p, ls}) |> set_route(@fs_addr, {8, @hub_addr, p, ls})
 
-          case enumerate_at(s, @fs_addr, 30, 512) do
+          case enumerate_at(s, @fs_addr, 30, 510) do
             {:ok, dev, _cfg} ->
               s = set_route(s, @fs_addr, {:binary.at(dev, 7), @hub_addr, p, ls})
               ports(s, nports, conn, p + 1, hs, {dev, p}, 36)
@@ -590,7 +598,7 @@ defmodule EHLS.USBHost.Driver do
           end
 
         true ->
-          ports(s, nports, conn, p + 1, hs, fs, step)
+          ports(s, nports, conn, p + 1, hs, fs, 15)
       end
     end
   end

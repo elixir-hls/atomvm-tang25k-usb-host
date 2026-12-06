@@ -91,7 +91,48 @@ defmodule DriverTest do
     {:ok, 2, _} = GenServer.call(drv, :enumerate)
     assert GenServer.call(drv, {:ctrl_in, 2, <<0x80, 6>>, 18}) == :badarg
     assert GenServer.call(drv, {:ctrl_in, 2, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 300}) == :badarg
+    assert GenServer.call(drv, {:ctrl_in, :two, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18}) == :badarg
+    assert GenServer.call(drv, {:ctrl_out, 2, <<0x40, 0, 0, 0, 0, 0, 0, 0>>, ~c"ab"}) == :badarg
+    assert GenServer.call(drv, {:bulk_in_start, :two, 1, true}) == :badarg
     assert {:ok, @speaker_desc} == GenServer.call(drv, {:ctrl_in, 3, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
+  end
+
+  test "a device that NAKs with SOF stopped: the 500 ms deadline still ends the transfer (-EAGAIN)" do
+    {fake, drv} = start(%{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg})
+    :ok = GenServer.call(drv, :bus_reset)
+    {:ok, 1, _} = GenServer.call(drv, :enumerate)
+    Agent.update(fake, &%{&1 | sof: false, nak: true, log: []})
+    assert {:error, {-11, 1, 0x5A}} == GenServer.call(drv, {:ctrl_in, 1, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
+    # each transaction costs the fake at least two microframes of its clock: a few thousand at most
+    assert length(FakeUSB.log(fake)) < 3000
+  end
+
+  test "the engine never finishing: -ETIMEDOUT with the stage and the last PID" do
+    {fake, drv} = start(%{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg})
+    :ok = GenServer.call(drv, :bus_reset)
+    {:ok, 1, _} = GenServer.call(drv, :enumerate)
+    # SETUP answered (ACK), the data stage's IN never
+    Agent.update(fake, &%{&1 | hang: 1})
+    assert {:error, {-116, 2, 0xD2}} == GenServer.call(drv, {:ctrl_in, 1, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
+  end
+
+  test "two full-speed devices and no high-speed one: step 15, as the second port's reset left it" do
+    {_fake, drv} =
+      start({:hub, %{1 => %{speed: :full, desc: @speaker_desc, cfg: @speaker_cfg},
+                     2 => %{speed: :full, desc: @speaker_desc, cfg: @speaker_cfg}}})
+
+    :ok = GenServer.call(drv, :bus_reset)
+    assert GenServer.call(drv, :enumerate) == {:error, 15}
+  end
+
+  test "an address masked to 7 bits, for the route as for the bus (131 is 3)" do
+    {_fake, drv} =
+      start({:hub, %{1 => %{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg},
+                     2 => %{speed: :full, desc: @speaker_desc, cfg: @speaker_cfg}}})
+
+    :ok = GenServer.call(drv, :bus_reset)
+    {:ok, 2, _} = GenServer.call(drv, :enumerate)
+    assert {:ok, @speaker_desc} == GenServer.call(drv, {:ctrl_in, 131, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
   end
 
   test "debug and bulk_in_stats: the tuples :usb_host has always given" do
@@ -112,5 +153,8 @@ defmodule DriverTest do
     assert cfg >= 1 <<< 27
     :ok = GenServer.call(drv, :bulk_in_stop)
     assert Agent.get(fake, & &1.regs.bulk_ctrl) == cfg - 1
+    # DATA1 first only for true
+    :ok = GenServer.call(drv, {:bulk_in_start, 2, 1, :yes})
+    assert (Agent.get(fake, & &1.regs.bulk_ctrl) &&& 2) == 0
   end
 end

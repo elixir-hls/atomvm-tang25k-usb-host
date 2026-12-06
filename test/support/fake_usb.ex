@@ -45,7 +45,11 @@ defmodule FakeUSB do
       eps: Map.new(devices, fn {k, ep} -> {k, ep} end),
       addrs: %{0 => :root},
       hub: hub,
-      log: []
+      log: [],
+      # switches a test sets (Agent.update): every transaction NAKed; the engine finishing `hang` more
+      # transactions, then none
+      nak: false,
+      hang: nil
     }
 
     {:ok, pid} = Agent.start_link(fn -> state end)
@@ -124,6 +128,9 @@ defmodule FakeUSB do
     tick(s, 15 * 8)
   end
 
+  defp do_write(%{hang: 0} = s, :xfer_cmd, _v), do: %{s | regs: %{s.regs | xfer_stat: 0}}
+  defp do_write(%{hang: n} = s, :xfer_cmd, v) when is_integer(n), do: do_write(%{s | hang: nil}, :xfer_cmd, v) |> Map.put(:hang, n - 1)
+
   defp do_write(s, :xfer_cmd, v) do
     kind = v &&& 3
     data1 = v >>> 2 &&& 1
@@ -143,6 +150,8 @@ defmodule FakeUSB do
   defp put_byte(buf, i, b), do: binary_part(buf, 0, i) <> <<b>> <> binary_part(buf, i + 1, 511 - i)
 
   # ---- the bus ----
+
+  defp transaction(%{nak: true} = s, _kind, _addr, _data1, _out), do: {{0x5A, 0, <<>>}, s}
 
   defp transaction(s, kind, addr, data1, out) do
     case Map.get(s.addrs, addr) do
