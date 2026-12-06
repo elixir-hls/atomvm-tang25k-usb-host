@@ -1,7 +1,7 @@
 defmodule EHLS.USBHost.Ctrl do
   @moduledoc """
-  A control transfer on endpoint 0 as one step, `ctrl_step(input, state) :: {action, state}`: what
-  src/usb/usb_xfer.c's `usbh_ctrl_in` / `usbh_ctrl_out` do around the transaction engine, one event at a time.
+  A control transfer on endpoint 0 as one step, `ctrl_step(input, state) :: {action, state}`: the
+  retries and stages around the transaction engine, one event at a time (EHLS.USBHost.Driver runs it).
 
   The input is `{event, route}`. The event is `{ev, dir, addr, len, pid, flags, rx_len}`:
 

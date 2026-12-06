@@ -44,8 +44,8 @@
   <path class="arr" d="M210,176 V214"/>
   <text class="lk" x="224" y="200">:usb_host（bus_reset、enumerate、ctrl_in / ctrl_out、bulk_in_start、...）</text>
   <rect class="c" x="170" y="216" width="560" height="58" rx="8"/>
-  <text class="t" x="186" y="240">C（このパッケージ。src/）</text>
-  <text class="s" x="186" y="260">:usb_host の NIF と C のライブラリ: バスのリセット、認識、転送</text>
+  <text class="t" x="186" y="240">Elixir（このパッケージ。EHLS.USBHost.Driver）</text>
+  <text class="s" x="186" y="260">ホストのレジスタを受け持つプロセス: バスのリセット、認識、転送</text>
   <path class="arr" d="M210,274 V312"/>
   <text class="lk" x="224" y="298">CSR</text>
   <rect class="hw" x="170" y="314" width="560" height="58" rx="8"/>

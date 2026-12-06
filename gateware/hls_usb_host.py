@@ -6,8 +6,8 @@ EHLS.Blocks), on a USB3300 ULPI PHY or on the soft PHY in the FPGA (option phy):
                address set by the CPU, bulk_ctrl), one byte per word
   usb_host     peripheral: the host alone (control / bulk transactions from the CPU)
 
-Both share one host per SoC (soc.usbh, CSRs usbh_*, packet buffers usbh_buf); the C side is
-src/usb/ (ULPI registers, bus reset and the HS handshake, transactions, enumeration, hubs).
+Both share one host per SoC (soc.usbh, CSRs usbh_*, packet buffers usbh_buf); the CPU side is
+EHLS.USBHost.Driver, lib/usb_host_driver.ex (ULPI registers, bus reset and the HS handshake, transactions, enumeration, hubs).
 
 PHY (configure, option phy):
   "usb3300" (default): a USB3300 module on PMOD J4 / J5 of the Sipeed Tang Primer 25K Dock (PINS, as

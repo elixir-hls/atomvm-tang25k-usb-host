@@ -1,6 +1,7 @@
-// The whole host, as the C drives it, on ulpi_phy_model.v: top.v from gen_bench.py (`define PKG for the package
-// EHLS.USBHost, else gateware/usbh.py's host), its CSRs from csr.vh. The CPU's steps are those of src/usb/
-// (ulpi_access, bus_reset_once with shorter waits, usb_xact_raw, usbh_bulk_in_start / stop); what they read, and
+// The whole host, as the driver drives it, on ulpi_phy_model.v: top.v from gen_bench.py (`define PKG for the package
+// EHLS.USBHost, else gateware/usbh.py's host), its CSRs from csr.vh. The CPU's steps are those of the driver
+// (lib/usb_host_driver.ex: a PHY register access, the bus reset with shorter waits, a transaction, the bulk IN
+// engine's start / stop); what they read, and
 // what the device saw on the bus, go to the log (+log=<file>) without times: run.sh compares the two hosts' logs.
 `timescale 1ns / 1ps
 `include "csr.vh"
@@ -69,7 +70,7 @@ module tb_host_bench;
         for (k = 0; k < n; k = k + 1) @(posedge sys_clk);
     endtask
 
-    // ---- src/usb/ulpi.c ----
+    // ---- the PHY's registers ----
     task ulpi_access(input [5:0] a, input we, input [7:0] wdata, output [7:0] rdata);
         reg [31:0] st;
         integer t;
@@ -93,7 +94,7 @@ module tb_host_bench;
         ulpi_access(a, 1'b0, 8'd0, v);
     endtask
 
-    // ---- src/usb/usb_xfer.c ----
+    // ---- transactions ----
     // where the transaction's data is in the buffers: the package's xfer_off; usbh.py has none (0)
     reg [8:0] xoff = 0;
     function [31:0] buf_off(input [8:0] o);
@@ -163,7 +164,7 @@ module tb_host_bench;
         wait_sys(2000);
         ulpi_read(6'h00); ulpi_read(6'h01); ulpi_read(6'h02); ulpi_read(6'h03);
 
-        // ---- src/usb/usbh.c bus_reset_once ----
+        // ---- the bus reset ----
         wb_write(`CSR_SOF_CTRL, 0);
         wb_write(`CSR_CHIRP_CTRL, (3 << 4) | (300 << 16));
         ulpi_write(6'h04, 8'h45);
@@ -237,7 +238,7 @@ module tb_host_bench;
         wb_read(`CSR_BULK_NAKS, v);
         $fdisplay(log, "cpu bulk naks some %0d", v != 0);
 
-        // ---- src/usb/ulpi.c ulpi_freq: three and a half "seconds" (2 ms each here, see gen_bench.py) after the PHY's
+        // ---- the ULPI clock's frequency: three and a half "seconds" (2 ms each here, see gen_bench.py) after the PHY's
         // reset: the package's meter takes the two ticks after a reset as where the next second starts ----
         wait_sys(700000);
         wb_read(`CSR_ULPI_FREQ_VALUE, v);

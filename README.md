@@ -28,20 +28,20 @@ The host is built whenever the package is in `blocks:`, also with no pipeline us
 
 Supported for now: what the FM radio ([atomvm-fm-radio](https://github.com/elixir-hls/atomvm-fm-radio))
 needs. In a pipeline that is bulk IN (`usb_bulk_in()`) only: there are no blocks for bulk
-OUT, interrupt or isochronous transfers. From the CPU, the C library below does control
-transfers and single transactions, enough to enumerate and set up a device.
+OUT, interrupt or isochronous transfers. From the CPU, control transfers on endpoint 0, enough
+to enumerate and set up a device.
 
-Device drivers are written in Elixir on `:usb_host` (lib/usb_host.erl, NIFs in
-src/usb_host_nif.c): bus reset, enumeration (directly or behind a USB 2.0 hub), control
+Device drivers are written in Elixir on `:usb_host` (lib/usb_host.erl): bus reset, enumeration (directly or behind a USB 2.0 hub), control
 transfers, the bulk IN engine's start / stop / counters, the host's state for diagnosis.
 [atomvm-tang25k-rtlsdr](https://github.com/elixir-hls/atomvm-tang25k-rtlsdr) is one. How
 to write one: [docs/driver-guide.md](docs/driver-guide.md) ([日本語](docs/driver-guide.ja.md)).
 
-Underneath is the C library (src/usb/, built into AtomVM when the SoC has the host), which a
-driver in C can use directly: ULPI register access (`ulpi.h`), bus reset with the high-speed
-handshake and SOF, the bulk IN engine (`usbh.h`), transactions and control transfers with
-retries (`usb_xfer.h`), enumeration with split transactions for full-speed devices behind a
-hub (`usb_enum.h`).
+Underneath is one Elixir process, `EHLS.USBHost.Driver` (lib/usb_host_driver.ex), that owns the host's
+registers and packet buffers (through the runtime's `reg_read` / `reg_write` / `memory_read` / `memory_write`),
+so that its callers take turns: the PHY's registers over ULPI, the bus reset around the package's circuit (VBUS,
+the attach, the reset with the high-speed handshake, the recovery), control transfers with retries (the step
+below), enumeration with split transactions for full-speed devices behind a hub. `mix test` runs it against a
+model of the bus (test/support/fake_usb.ex): the registers the host has, a hub, devices behind it.
 
 The hardware is written in elixir-hls (lib/hls_usb_host.ex and the modules beside it in lib/): the ULPI link layer,
 SOF, the HS chirp, the bus reset (SE0, the chirp, high speed and SOF in one step on the PHY's
@@ -98,7 +98,7 @@ ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
 in every cycle; where the two leave a value undefined (data while it is not valid, the link's debug
 counters and last RX CMD from a reset until both have a new one) the testbench skips it, as its comments
 say. `test/bench/run.sh` builds the whole host twice as a SoC without a CPU, the
-package and the hand-written host of gateware/usbh.py, and drives both as the C does (the PHY's
+package and the hand-written host of gateware/usbh.py, and drives both as the driver does (the PHY's
 registers, bus reset with the HS handshake (the package's `reset_cmd` against the CPU's steps), SOF,
 a control transfer, NAK, PING, OUT, data at an offset in the buffers (the package's `xfer_off`
 against offset 0), the bulk IN engine, the ULPI clock's frequency, register commands written while CLKOUT is stopped) on a USB3300
@@ -107,11 +107,11 @@ sees must be as in test/bench/expected.log.
 
 The control transfer is a step too, `EHLS.USBHost.Ctrl.ctrl_step` (lib/usb_ctrl.ex): one event at a time (a
 request, a transaction's answer, a microframe), one action back (the next transaction, or the transfer's end), as
-src/usb/usb_xfer.c does it (NAKs for 500 ms, errors, repeated packets, NYET and PING, STALL, split transactions
-behind a hub). `ELIXIR_HLS=../elixir-hls mix test` runs it against a device model written in Elixir
+the USB 2.0 specification has it (NAKs for 500 ms, errors, repeated packets, NYET and PING, STALL, split
+transactions behind a hub). `ELIXIR_HLS=../elixir-hls mix test` runs it against a device model written in Elixir
 (test/support/).
 
-The CPU writes the packet buffers in whole 32-bit words, as src/usb/ does: a write with only some
+The CPU writes the packet buffers in whole 32-bit words: a write with only some
 byte enables set writes the whole word (elixir-hls memories), where gateware/usbh.py kept the other
 bytes. `EHLS.Memory`'s `put_elem` reads the word and writes it back with one element changed.
 

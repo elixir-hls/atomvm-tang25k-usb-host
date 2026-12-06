@@ -14,7 +14,7 @@ defmodule EHLS.USBHost do
       full, and drops nothing; while it is stopped the bytes are dropped.
 
   The host is there whenever the package is used (the CPU's transfers alone, without a pipeline, too). The C side is
-  src/usb/ (ULPI registers, bus reset and the HS handshake, transactions, enumeration, hubs), on the registers
+  EHLS.USBHost.Driver (ULPI registers, bus reset and the HS handshake, transactions, enumeration, hubs), on the registers
   `usbh_*` (the names and layouts of the C's `CSR_USBH_*`) and the packet buffers in the window `usbh_mem` (TX at 0,
   RX at 0x800).
 

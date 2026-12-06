@@ -67,7 +67,7 @@ class Bench(SoCCore):
 
 
 def csr_defines(soc, gateware):
-    """The CSRs of the host (`gateware`'s region), as the C has them: each CSR its words (32-bit bus words)."""
+    """The CSRs of the host (`gateware`'s region), as the driver has them: each CSR its words (32-bit bus words)."""
     lines = []
     for name, region in soc.csr_regions.items():
         if name != gateware:

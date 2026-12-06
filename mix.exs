@@ -12,7 +12,7 @@ defmodule AtomVMTang25KUSBHost.MixProject do
       package: [
         licenses: ["Apache-2.0"],
         links: %{"GitHub" => "https://github.com/elixir-hls/atomvm-tang25k-usb-host"},
-        files: ~w(csr_headers.json docs gateware lib src mix.exs README.md LICENSE),
+        files: ~w(docs gateware lib mix.exs README.md LICENSE),
         exclude_patterns: [~r/__pycache__/, ~r/\.pyc$/]
       ]
     ]

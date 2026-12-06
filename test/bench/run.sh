@@ -1,5 +1,5 @@
 #!/bin/sh
-# The whole host on a ULPI PHY model, as the C drives it (tb_host_bench.v):
+# The whole host on a ULPI PHY model, as the driver (lib/usb_host_driver.ex) drives it (tb_host_bench.v):
 #   ELIXIR_HLS=<elixir-hls checkout> CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
 # Builds two SoCs without a CPU (gen_bench.py): the host of gateware/usbh.py, and the package EHLS.USBHost (lib/,
 # compiled by elixir-hls, its circuits made Verilog by CIRCT); runs the same steps on both (iverilog 12, about 3

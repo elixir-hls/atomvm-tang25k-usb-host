@@ -22,7 +22,7 @@ module usb_bufs (
     input  wire [7:0]  rx_wbyte
 );
     // TX: one 32-bit wide block RAM, written a whole word at a time (the CPU only writes words:
-    // usb_xfer.c); a block RAM per byte lane took 3 more of the 56
+    // the driver); a block RAM per byte lane took 3 more of the 56
     reg [31:0] tx [0:127];
     reg [7:0] rx0 [0:127], rx1 [0:127], rx2 [0:127], rx3 [0:127];
 

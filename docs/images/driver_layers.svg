@@ -44,8 +44,8 @@
   <path class="arr" d="M210,176 V214"/>
   <text class="lk" x="224" y="200">:usb_host (bus_reset, enumerate, ctrl_in / ctrl_out, bulk_in_start, ...)</text>
   <rect class="c" x="170" y="216" width="560" height="58" rx="8"/>
-  <text class="t" x="186" y="240">C — this package (src/)</text>
-  <text class="s" x="186" y="260">:usb_host NIFs over the C library: bus reset, enumeration, transfers</text>
+  <text class="t" x="186" y="240">Elixir — this package (EHLS.USBHost.Driver)</text>
+  <text class="s" x="186" y="260">one process over the host's registers: bus reset, enumeration, transfers</text>
   <path class="arr" d="M210,274 V312"/>
   <text class="lk" x="224" y="298">CSRs</text>
   <rect class="hw" x="170" y="314" width="560" height="58" rx="8"/>

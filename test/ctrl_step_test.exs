@@ -1,6 +1,6 @@
 defmodule CtrlStepTest do
-  # EHLS.USBHost.Ctrl.ctrl_step against a device model, the cases of src/usb/usb_xfer.c (usbh_ctrl_in /
-  # usbh_ctrl_out) as the oracle
+  # EHLS.USBHost.Ctrl.ctrl_step against a device model, the cases a control transfer
+  # meets on the bus (NAKs, errors, STALL, NYET and PING, splits behind a hub)
   use ExUnit.Case, async: true
 
   @ok 0
