@@ -94,11 +94,24 @@ module tb_host_bench;
     endtask
 
     // ---- src/usb/usb_xfer.c ----
+    // where the transaction's data is in the buffers: the package's xfer_off; usbh.py has none (0)
+    reg [8:0] xoff = 0;
+    function [31:0] buf_off(input [8:0] o);
+`ifdef PKG
+        buf_off = o;
+`else
+        buf_off = 0;
+`endif
+    endfunction
+
     task xact(input [1:0] kind, input [6:0] addr, input [3:0] endp, input data1, input [9:0] len);
         reg [31:0] st, w;
         integer t, k;
         begin
             wb_write(`CSR_XFER_SPLIT, 32'd0);
+`ifdef PKG
+            wb_write(`CSR_XFER_OFF, xoff);
+`endif
             wb_write(`CSR_XFER_CMD, kind | (data1 << 2) | (endp << 4) | (addr << 8) | (len << 16));
             st = 0;
             for (t = 0; t < 5000 && !st[0]; t = t + 1) wb_read(`CSR_XFER_STAT, st);
@@ -109,7 +122,7 @@ module tb_host_bench;
                 if (kind == 2 && st[31:22] != 0) begin
                     $fwrite(log, " data");
                     for (k = 0; k < st[31:22] && k < 64; k = k + 4) begin
-                        wb_read(`USBH_BUF + 32'h800 + k, w);
+                        wb_read(`USBH_BUF + 32'h800 + ((buf_off(xoff) + k) & 32'h1ff), w);
                         $fwrite(log, " %h", w);
                     end
                 end
@@ -193,14 +206,18 @@ module tb_host_bench;
         xact(2'd0, 7'd0, 4'd0, 1'b0, 10'd8);
         xact(2'd2, 7'd0, 4'd0, 1'b1, 10'd64);
         xact(2'd1, 7'd0, 4'd0, 1'b1, 10'd0);
-        // NAK, then data
+        // NAK, then data, into rx_buf at 0x104 (the package)
+        xoff = 9'h104;
         xact(2'd2, 7'd0, 4'd2, 1'b0, 10'd64);
         xact(2'd2, 7'd0, 4'd2, 1'b0, 10'd64);
-        // PING, and an OUT of 5 bytes
+        // PING, and an OUT of 5 bytes from tx_buf at 0x1fc, across its end (the package)
+        xoff = 0;
         xact(2'd3, 7'd0, 4'd1, 1'b0, 10'd0);
-        wb_write(`USBH_BUF + 0, 32'h44332211);
-        wb_write(`USBH_BUF + 4, 32'h00000055);
+        xoff = 9'h1fc;
+        wb_write(`USBH_BUF + buf_off(xoff), 32'h44332211);
+        wb_write(`USBH_BUF + ((buf_off(xoff) + 4) & 32'h1ff), 32'h00000055);
         xact(2'd1, 7'd0, 4'd3, 1'b0, 10'd5);
+        xoff = 0;
 
         // ---- the bulk IN engine (usbh_bulk_in_start / stop): six packets, then NAKs ----
         wb_write(`CSR_BULK_CTRL, (1 << 4) | (0 << 8) | (200 << 16));

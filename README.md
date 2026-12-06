@@ -99,8 +99,9 @@ in every cycle; where the two leave a value undefined (data while it is not vali
 counters and last RX CMD from a reset until both have a new one) the testbench skips it, as its comments
 say. `test/bench/run.sh` builds the whole host twice as a SoC without a CPU, the
 package and the hand-written host of gateware/usbh.py, and drives both as the C does (the PHY's
-registers, bus reset with the HS handshake (the package's `reset_cmd` against the CPU's steps), SOF, a control transfer, NAK, PING, OUT, the bulk IN
-engine, the ULPI clock's frequency, register commands written while CLKOUT is stopped) on a USB3300
+registers, bus reset with the HS handshake (the package's `reset_cmd` against the CPU's steps), SOF,
+a control transfer, NAK, PING, OUT, data at an offset in the buffers (the package's `xfer_off`
+against offset 0), the bulk IN engine, the ULPI clock's frequency, register commands written while CLKOUT is stopped) on a USB3300
 model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU reads and what the device
 sees must be as in test/bench/expected.log.
 

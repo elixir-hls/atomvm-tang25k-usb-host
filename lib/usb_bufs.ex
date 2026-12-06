@@ -21,13 +21,19 @@ defmodule EHLS.USBHost.Bufs do
 
   # ---- the block in the package EHLS.USBHost (lib/hls_usb_host.ex), its ports the package's wires ----
 
+  # the CPU's transaction's offset (cpu_off) added to both addresses: where its OUT data starts in TX and where
+  # its IN data goes in RX, modulo 512 (bulk IN's bytes go to its own banks, not to RX)
+  defhls at_offset({tx_raddr, rx_we, rx_waddr, rx_wbyte, off} :: {u9, u1, u9, u8, u9}) :: {u9, u1, u9, u8},
+         do: {(tx_raddr + off) &&& 0x1FF, rx_we, (rx_waddr + off) &&& 0x1FF, rx_wbyte}
+
   definstance bufs, on: :fpga do
     # (no reset: the memories and the read address keep what they hold, as the hand-written buffers)
     clock_domain(:ulpi_mem, clock: :ulpi_clk)
 
     {input(:buf_tx_raddr, clock: :ulpi_mem), input(:cpu_rx_we, clock: :ulpi_mem), input(:rx_waddr, clock: :ulpi_mem),
-     input(:rx_wbyte, clock: :ulpi_mem)}
+     input(:rx_wbyte, clock: :ulpi_mem), input(:cpu_off, clock: :ulpi_mem)}
     |> to_clocked(:ulpi_mem)
+    |> at_offset()
     |> transform({0, Tuple.duplicate(0, 512), Tuple.duplicate(0, 512)}, &step/2,
          output: :comb, memory: [tx: :tx_buf, rx: :rx_buf])
     |> output(:buf_tx_rbyte)

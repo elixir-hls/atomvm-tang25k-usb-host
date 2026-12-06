@@ -10,7 +10,7 @@ defmodule EHLS.USBHost.Control do
   #     ack of usbh.py's handshake. `done` in :sys: the answer's number is the last one issued. A command written while
   #     another runs, or while the ULPI clock is stopped or in reset, runs after it (the newest that has crossed by
   #     then; an older one that crossed first runs before it, answered with its own number); one that was under way
-  #     in a reset runs again after it. xfer_split counts as written with xfer_cmd;
+  #     in a reset runs again after it. xfer_split and xfer_off count as written with xfer_cmd;
   #   * the bus reset (reset_cmd: SE0's time, then the time from the chirp's end to high speed, in us), a step on the
   #     ULPI clock with deadlines the CPU cannot keep: the host's chirp armed, SE0 (Function Control 0x50), the chirp
   #     disarmed before the end, high speed (0x40), then SOF from frame 0 at once (3 ms of idle bus is a suspend).
@@ -31,9 +31,10 @@ defmodule EHLS.USBHost.Control do
     {n2, n2}
   end
 
-  # xfer_split as it was when xfer_cmd was written (one written after it is for the next transaction)
-  defhls latch_split({go, split} :: {u1, u23}, kept :: u23) :: {u23, u23} do
-    k2 = if go == 1, do: split, else: kept
+  # xfer_split and xfer_off as they were when xfer_cmd was written (written after it, they are for the next
+  # transaction): {split[22:0], off[31:23]}
+  defhls latch_split({go, split, off} :: {u1, u23, u9}, kept :: u32) :: {u32, u32} do
+    k2 = if go == 1, do: (off <<< 23) ||| split, else: kept
     {k2, k2}
   end
 
@@ -99,13 +100,13 @@ defmodule EHLS.USBHost.Control do
     (acked &&& 0xFF) ||| (done <<< 8) ||| (rxcmd <<< 16)
   end
 
-  # the CPU's transaction (xfer_cmd: kind[1:0], data1[2], endp[7:4], addr[14:8], len[25:16]; xfer_split as it was
-  # then): {cmd, split, n, acked} starts as a register access does, kept from its start; answered at the arbiter's
-  # cpu_done with {1, n, rx_len, flags, pid}. Outputs, registered: {cpu_start, kind, addr, endp, data1, len, split,
-  # answer}
-  defhls xfer_engine({{cmd, split, n, acked}, done, pid, flags, rx_len} :: {{u32, u23, u16, u40}, u1, u8, u6, u10},
-                     {busy, started_ok, started, kept, kept_split, answer} :: {u1, u1, u16, u32, u23, u41}) ::
-           {{u1, u2, u7, u4, u1, u10, u23, u41}, {u1, u1, u16, u32, u23, u41}} do
+  # the CPU's transaction (xfer_cmd: kind[1:0], data1[2], endp[7:4], addr[14:8], len[25:16]; xfer_split and
+  # xfer_off as they were then, in split): {cmd, split, n, acked} starts as a register access does, kept from its
+  # start; answered at the arbiter's cpu_done with {1, n, rx_len, flags, pid}. Outputs, registered: {cpu_start,
+  # kind, addr, endp, data1, len, split, off, answer}
+  defhls xfer_engine({{cmd, split, n, acked}, done, pid, flags, rx_len} :: {{u32, u32, u16, u40}, u1, u8, u6, u10},
+                     {busy, started_ok, started, kept, kept_split, answer} :: {u1, u1, u16, u32, u32, u41}) ::
+           {{u1, u2, u7, u4, u1, u10, u23, u9, u41}, {u1, u1, u16, u32, u32, u41}} do
     fresh = if started_ok == 1 and n == started, do: 0, else: 1
     start = if busy == 0 and fresh == 1 and n != acked >>> 24, do: 1, else: 0
     idle = if done == 1, do: 0, else: busy
@@ -118,16 +119,17 @@ defmodule EHLS.USBHost.Control do
         do: (1 <<< 40) ||| (started <<< 24) ||| (rx_len <<< 14) ||| (flags <<< 8) ||| pid,
         else: answer
 
-    {{start, c &&& 3, (c >>> 8) &&& 0x7F, (c >>> 4) &&& 0xF, (c >>> 2) &&& 1, (c >>> 16) &&& 0x3FF, s, answer2},
+    {{start, c &&& 3, (c >>> 8) &&& 0x7F, (c >>> 4) &&& 0xF, (c >>> 2) &&& 1, (c >>> 16) &&& 0x3FF, s &&& 0x7FFFFF,
+      s >>> 23, answer2},
      {busy2, ok2, started2, c, s, answer2}}
   end
 
-  defhls xfer_cmd({start, kind, addr, endp, data1, len, split, _answer} ::
-                    {u1, u2, u7, u4, u1, u10, u23, u41}) :: {u1, u2, u7, u4, u1, u10, u23},
-         do: {start, kind, addr, endp, data1, len, split}
+  defhls xfer_cmd({start, kind, addr, endp, data1, len, split, off, _answer} ::
+                    {u1, u2, u7, u4, u1, u10, u23, u9, u41}) :: {u1, u2, u7, u4, u1, u10, u23, u9},
+         do: {start, kind, addr, endp, data1, len, split, off}
 
-  defhls xfer_answer({_start, _kind, _addr, _endp, _data1, _len, _split, answer} ::
-                       {u1, u2, u7, u4, u1, u10, u23, u41}) :: u41,
+  defhls xfer_answer({_start, _kind, _addr, _endp, _data1, _len, _split, _off, answer} ::
+                       {u1, u2, u7, u4, u1, u10, u23, u9, u41}) :: u41,
          do: answer
 
   # xfer_stat: done[0], pid[15:8], flags[21:16], rx_len[31:22]
@@ -243,7 +245,10 @@ defmodule EHLS.USBHost.Control do
     clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
 
     issued = input(:xfer_go) |> to_clocked(:sys) |> transform(0, &issue/2, output: :comb)
-    split = {input(:xfer_go), input(:xfer_split)} |> to_clocked(:sys) |> transform(0, &latch_split/2, output: :comb)
+    split =
+      {input(:xfer_go), input(:xfer_split), input(:xfer_off)}
+      |> to_clocked(:sys)
+      |> transform(0, &latch_split/2, output: :comb)
 
     xfer =
       {{input(:xfer_cmd), split, issued, input(:xfer_acked)} |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot),
@@ -252,7 +257,8 @@ defmodule EHLS.USBHost.Control do
       |> to_clocked(:ulpi)
       |> transform({0, 0, 0, 0, 0, 0}, &xfer_engine/2)
 
-    xfer |> xfer_cmd() |> output([:cpu_start, :cpu_kind, :cpu_addr, :cpu_endp, :cpu_data1, :cpu_len, :cpu_split])
+    xfer |> xfer_cmd()
+    |> output([:cpu_start, :cpu_kind, :cpu_addr, :cpu_endp, :cpu_data1, :cpu_len, :cpu_split, :cpu_off])
     xfer |> xfer_answer() |> output(:xfer_answer_u)
 
     {issued, input(:xfer_acked)} |> to_clocked(:sys) |> xfer_status() |> output(:xfer_stat)

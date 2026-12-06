@@ -63,7 +63,7 @@ defmodule EHLS.USBHost do
     sof_en: 1, frame_load: 1, frame_init: 11,
     sof_frame_u: 11, sof_uframe: 3, sof_pulse: 1, uf_timer: 16, sof_sent: 16, sof_missed: 16,
     # the CPU's transaction, the arbiter, the engine
-    cpu_start: 1, cpu_kind: 2, cpu_addr: 7, cpu_endp: 4, cpu_data1: 1, cpu_len: 10, cpu_split: 23,
+    cpu_start: 1, cpu_kind: 2, cpu_addr: 7, cpu_endp: 4, cpu_data1: 1, cpu_len: 10, cpu_split: 23, cpu_off: 9,
     xa_start: 1, xa_kind: 2, xa_addr: 7, xa_endp: 4, xa_data1: 1, xa_len: 10, xa_split: 23,
     bulk_go: 1, iso_go: 1, iso_done: 1, x_from_iso: 1, cpu_done: 1, bulk_done: 1, cpu_rx_we: 1, bulk_rx_we: 1,
     x_busy: 1, x_rx_we: 1, rx_waddr: 9, rx_wbyte: 8, x_done: 1, x_pid: 8, x_rx_len: 10, x_flags: 6, x_count: 16,
@@ -121,6 +121,8 @@ defmodule EHLS.USBHost do
       xfer_cmd: {:register, :w, 32, written: :xfer_go},
       xfer_stat: {:register, :r, 32},
       xfer_split: {:register, :w, 23},
+      # where the transaction's OUT data starts in tx_buf and its IN data goes in rx_buf (bytes, modulo 512)
+      xfer_off: {:register, :w, 9},
       bulk_ctrl: {:register, :w, 32},
       bulk_pkts: {:register, :r, 32},
       bulk_naks: {:register, :r, 32},
