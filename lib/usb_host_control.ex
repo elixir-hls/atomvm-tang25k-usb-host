@@ -9,7 +9,9 @@ defmodule EHLS.USBHost.Control do
   #     answer's number is the last one issued. Each command runs once at most (the language's command pattern,
   #     docs/concepts.md): one under way in the PHY's reset (ctrl), or written while it is held there, may be dropped
   #     and is then never done (the CPU's wait gives up); none runs again.
-  #     Commands written while the ULPI clock is stopped run in their order when it is back (the FIFO holds 4).
+  #     Commands written while the ULPI clock is stopped run in their order when it is back. The CPU sends one
+  #     command of a kind at a time and waits for it to be done (or gives up) before the next: the FIFO holds 4 and
+  #     drops the rest, and the number wraps after 65,536 commands without an answer.
   #     xfer_split and xfer_off count as written with xfer_cmd;
   #   * the bus reset (reset_cmd: SE0's time, then the time from the chirp's end to high speed, in us), a step on the
   #     ULPI clock with deadlines the CPU cannot keep: the host's chirp armed, SE0 (Function Control 0x50), the chirp
@@ -58,15 +60,17 @@ defmodule EHLS.USBHost.Control do
   # a register access of the PHY: a command {occurs, {cmd, n}} runs when no access is under way (one that comes
   # meanwhile waits, the newest); its fields kept to its end, answered there with {1, n, rdata}. A write the bus reset
   # asks for ({seq_req, addr, wdata}, held until seq_done) goes first; it is answered by seq_done, and not taken
-  # again until seq_req has fallen. Outputs, registered: {reg_req, reg_we, reg_addr, reg_wdata, answer, seq_done}
-  defhls reg_engine({{occ, {cmd, n}}, done, rdata, seq_req, seq_addr, seq_wdata} ::
-                      {{u1, {u32, u16}}, u1, u8, u1, u6, u8},
+  # again until seq_req has fallen; the CPU's accesses wait while a bus reset is under way (resetting), so that none
+  # changes Function Control in its SE0. Outputs, registered: {reg_req, reg_we, reg_addr, reg_wdata, answer,
+  # seq_done}
+  defhls reg_engine({{occ, {cmd, n}}, done, rdata, seq_req, seq_addr, seq_wdata, resetting} ::
+                      {{u1, {u32, u16}}, u1, u8, u1, u6, u8, u1},
                     {busy, owner, seq_hold, pend, pcmd, pn, cur, link, answer} ::
                       {u1, u1, u1, u1, u32, u16, u16, u15, u25}) ::
            {{u1, u1, u6, u8, u25, u1}, {u1, u1, u1, u1, u32, u16, u16, u15, u25}} do
     start_seq = if busy == 0 and seq_req == 1 and seq_hold == 0, do: 1, else: 0
     {c, cn} = if occ == 1, do: {cmd, n}, else: {pcmd, pn}
-    start_cpu = if busy == 0 and start_seq == 0 and (occ == 1 or pend == 1), do: 1, else: 0
+    start_cpu = if busy == 0 and start_seq == 0 and resetting == 0 and (occ == 1 or pend == 1), do: 1, else: 0
     start = start_seq ||| start_cpu
     idle = if done == 1, do: 0, else: busy
     busy2 = if start == 1, do: 1, else: idle
@@ -151,16 +155,17 @@ defmodule EHLS.USBHost.Control do
   # the register access; f_valid, an SOF offered to the link or being sent. The phases: 0 idle, 1 SE0 asked for
   # (chirp armed) once no SOF is offered or sent (SOF is off from the start), 2 SE0 (chirp armed), 3 the chirp
   # disarmed, 4 high speed asked for; at its end SOF on and frame 0 loaded (SOF was off throughout). A frame the CPU
-  # writes is loaded when no SOF is offered or sent (its bytes are the frame register's). Outputs: {chirp_arm,
-  # min_pairs, seg_len, sof_en, frame_load, frame_init, seq_req, seq_addr, seq_wdata, answer}
+  # writes is loaded when no SOF is offered or sent (its bytes are the frame register's); one written during a bus
+  # reset is replaced by its frame 0. Outputs: {chirp_arm, min_pairs, seg_len, sof_en, frame_load, frame_init,
+  # seq_req, seq_addr, seq_wdata, resetting, answer}
   defhls bus_step({{arm, pairs, seg}, {frame, fnum}, {sof_occ, {sof_on, _sn}}, {rocc, {rcmd, rn}}, seq_done,
                    f_valid} ::
                     {{u1, u3, u16}, {u11, u16}, {u1, {u1, u16}}, {u1, {u32, u16}}, u1, u1},
                   {fsynced, flast, sof, phase, timer, tail, rpend, rpcmd, rpn, cur, answer} ::
                     {u1, u16, u1, u3, u24, u24, u1, u32, u16, u16, u17}) ::
-           {{u1, u3, u16, u1, u1, u11, u1, u6, u8, u17}, {u1, u16, u1, u3, u24, u24, u1, u32, u16, u16, u17}} do
+           {{u1, u3, u16, u1, u1, u11, u1, u6, u8, u1, u17}, {u1, u16, u1, u3, u24, u24, u1, u32, u16, u16, u17}} do
     hs_done = if phase == 4 and seq_done == 1, do: 1, else: 0
-    cpu_load = if (fsynced == 0 or fnum != flast) and f_valid == 0 and hs_done == 0, do: 1, else: 0
+    cpu_load = if (fsynced == 0 or fnum != flast) and f_valid == 0 and phase == 0, do: 1, else: 0
     {c, cn} = if rocc == 1, do: {rcmd, rn}, else: {rpcmd, rpn}
     begin = if phase == 0 and (rocc == 1 or rpend == 1), do: 1, else: 0
     # us to ULPI clocks (60 MHz)
@@ -187,18 +192,20 @@ defmodule EHLS.USBHost.Control do
     seq_wdata = if phase == 4, do: 0x40, else: 0x50
     load = cpu_load ||| hs_done
     init = if hs_done == 1, do: 0, else: frame
-    {fsynced2, flast2} = if cpu_load == 1, do: {1, fnum}, else: {fsynced, flast}
+    {fsynced2, flast2} = if cpu_load == 1 or hs_done == 1, do: {1, fnum}, else: {fsynced, flast}
+    resetting = if begin == 1 or phase2 != 0, do: 1, else: 0
 
-    {{arm ||| seq_arm, pairs, seg, sof2, load, init, seq_req, 0x04, seq_wdata, answer2},
+    {{arm ||| seq_arm, pairs, seg, sof2, load, init, seq_req, 0x04, seq_wdata, resetting, answer2},
      {fsynced2, flast2, sof2, phase2, timer2, tail2, rpend2, c, cn, cur2, answer2}}
   end
 
-  defhls bus_outputs({arm, pairs, seg, sof, load, init, req, addr, wdata, _answer} ::
-                       {u1, u3, u16, u1, u1, u11, u1, u6, u8, u17}) :: {u1, u3, u16, u1, u1, u11, u1, u6, u8},
-         do: {arm, pairs, seg, sof, load, init, req, addr, wdata}
+  defhls bus_outputs({arm, pairs, seg, sof, load, init, req, addr, wdata, resetting, _answer} ::
+                       {u1, u3, u16, u1, u1, u11, u1, u6, u8, u1, u17}) ::
+           {u1, u3, u16, u1, u1, u11, u1, u6, u8, u1},
+         do: {arm, pairs, seg, sof, load, init, req, addr, wdata, resetting}
 
-  defhls bus_answer({_arm, _pairs, _seg, _sof, _load, _init, _req, _addr, _wdata, answer} ::
-                      {u1, u3, u16, u1, u1, u11, u1, u6, u8, u17}) :: u17,
+  defhls bus_answer({_arm, _pairs, _seg, _sof, _load, _init, _req, _addr, _wdata, _resetting, answer} ::
+                      {u1, u3, u16, u1, u1, u11, u1, u6, u8, u1, u17}) :: u17,
          do: answer
 
   # reset_stat: done[0], the last reset_cmd written has finished
@@ -237,7 +244,7 @@ defmodule EHLS.USBHost.Control do
        |> cdc(:ulpi, mode: :fifo, buffer: 4, overflow: :drop)
        |> to_clocked(:ulpi, initial: 0),
        input(:reg_done, clock: :ulpi), input(:reg_rdata, clock: :ulpi), input(:seq_req, clock: :ulpi),
-       input(:seq_addr, clock: :ulpi), input(:seq_wdata, clock: :ulpi)}
+       input(:seq_addr, clock: :ulpi), input(:seq_wdata, clock: :ulpi), input(:resetting, clock: :ulpi)}
       |> to_clocked(:ulpi)
       |> transform({0, 0, 0, 0, 0, 0, 0, 0, 0}, &reg_engine/2)
 
@@ -323,7 +330,7 @@ defmodule EHLS.USBHost.Control do
 
     bus |> bus_outputs()
     |> output([:chirp_arm, :chirp_min_pairs, :chirp_seg_len, :sof_en, :frame_load, :frame_init, :seq_req, :seq_addr,
-               :seq_wdata])
+               :seq_wdata, :resetting])
 
     answered =
       bus

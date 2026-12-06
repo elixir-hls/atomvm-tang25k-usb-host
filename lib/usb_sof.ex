@@ -85,7 +85,8 @@ defmodule EHLS.USBHost.SOF do
         {frame2, uframe2, pulse2, timer2, missed2, pend2} =
           if boundary do
             {f, u} =
-              if en_d == 1 do
+              # a load on this edge wins over the advance
+              if en_d == 1 and frame_load == 0 do
                 {if(uframe == 7, do: (frame + 1) &&& 0x7FF, else: loaded_frame), (uframe + 1) &&& 7}
               else
                 {loaded_frame, loaded_uframe}

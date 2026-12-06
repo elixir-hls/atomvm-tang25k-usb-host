@@ -196,7 +196,8 @@ module ehls_usb_host_sof_compare_usb_sof__wire_10(
   wire        _GEN_11 = arg0[0] | ~(arg1[0]) & ~(arg14[0]) & ~(arg15[0]);
   wire [15:0] _GEN_12 = arg11[15:0] + 16'h1;
   wire        _GEN_13 = arg1[0] & (~(arg17[0]) | _GEN_12 == arg4[15:0]);
-  wire        _GEN_14 = arg15[0] & (arg6[0] | arg7[0]);
+  wire        _GEN_14 = arg17[0] & ~(arg2[0]);
+  wire        _GEN_15 = arg15[0] & (arg6[0] | arg7[0]);
   assign value0 = {63'h0, _GEN};
   assign value1 =
     {56'h0,
@@ -216,25 +217,25 @@ module ehls_usb_host_sof_compare_usb_sof__wire_10(
   assign value8 = {48'h0, arg13[15:0]};
   assign value9 =
     {53'h0,
-     _GEN_11 | ~(_GEN_13 & arg17[0] & (&(arg9[2:0])))
+     _GEN_11 | ~(_GEN_13 & _GEN_14 & (&(arg9[2:0])))
        ? (arg2[0] ? arg3[10:0] : arg8[10:0])
        : arg8[10:0] + 11'h1};
   assign value10 =
     {61'h0,
-     _GEN_11 | ~(_GEN_13 & arg17[0]) ? (arg2[0] ? 3'h0 : arg9[2:0]) : arg9[2:0] + 3'h1};
+     _GEN_11 | ~(_GEN_13 & _GEN_14) ? (arg2[0] ? 3'h0 : arg9[2:0]) : arg9[2:0] + 3'h1};
   assign value11 = {63'h0, ~_GEN_11 & _GEN_13 & ~_GEN};
   assign value12 = {48'h0, _GEN_11 | _GEN_13 ? 16'h0 : _GEN_12};
   assign value13 =
-    {48'h0, _GEN_11 | ~(_GEN_14 & arg6[0]) ? arg12[15:0] : arg12[15:0] + 16'h1};
+    {48'h0, _GEN_11 | ~(_GEN_15 & arg6[0]) ? arg12[15:0] : arg12[15:0] + 16'h1};
   assign value14 =
     {48'h0, _GEN_11 | ~(_GEN_13 & _GEN) ? arg13[15:0] : arg13[15:0] + 16'h1};
   assign value15 =
     {63'h0,
      ~_GEN_11
-       & (~_GEN_14 | arg6[0] ? ~(arg5[0]) & (_GEN_13 & ~_GEN | arg14[0]) : arg1[0])};
-  assign value16 = {63'h0, ~_GEN_11 & ~_GEN_14 & (arg5[0] | arg15[0])};
+       & (~_GEN_15 | arg6[0] ? ~(arg5[0]) & (_GEN_13 & ~_GEN | arg14[0]) : arg1[0])};
+  assign value16 = {63'h0, ~_GEN_11 & ~_GEN_15 & (arg5[0] | arg15[0])};
   assign value17 =
-    {62'h0, _GEN_11 | _GEN_14 ? 2'h0 : arg5[0] ? arg16[1:0] + 2'h1 : arg16[1:0]};
+    {62'h0, _GEN_11 | _GEN_15 ? 2'h0 : arg5[0] ? arg16[1:0] + 2'h1 : arg16[1:0]};
   assign value18 = {63'h0, arg1[0]};
 endmodule
 

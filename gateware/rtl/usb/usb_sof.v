@@ -80,7 +80,7 @@ module usb_sof (
             // microframe timer; the first SOF right after enable
             if (en && (!en_d || uf_timer == uframe_cyc - 16'd1)) begin
                 uf_timer <= 16'd0;
-                if (en_d) begin
+                if (en_d && !frame_load) begin   // a load on this edge wins over the advance
                     uframe <= uframe + 3'd1;
                     if (uframe == 3'd7) frame <= frame + 11'd1;
                 end
