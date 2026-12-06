@@ -13,7 +13,7 @@ defmodule EHLS.USBHost.Bufs.Package do
   @impl true
   def gateware, do: "usb_bufs"
   @impl true
-  def circuits, do: [EHLS.USBHost.Bufs]
+  def circuits, do: [EHLS.USBHost.Bufs.Compare]
   @impl true
   def endpoints(_options), do: %{tx_buf: {:memory, :w, :u8, 512}, rx_buf: {:memory, :r, :u8, 512}}
 end
