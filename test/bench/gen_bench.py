@@ -23,7 +23,9 @@ from litex.soc.interconnect import wishbone
 from litex.gen import LiteXModule
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SYS_CLK_FREQ = 50e6
+# the system clock's nominal frequency: 100 kHz, so that a "second" (ulpi_freq) is 100000 clocks, 2 ms of the
+# testbench's 50 MHz; ulpi_freq_value then reads the ULPI clock's cycles in 2 ms (about 120000)
+SYS_CLK_FREQ = 100e3
 
 _io = [
     ("sys_clk", 0, Pins(1), IOStandard("LVCMOS33")),

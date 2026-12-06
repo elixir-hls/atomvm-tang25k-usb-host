@@ -53,4 +53,5 @@ host ack endp 1
 cpu bulk packets 6
 cpu bulk errors 0 dups 0
 cpu bulk naks some 1
+cpu ulpi freq 60 MHz 1
 end

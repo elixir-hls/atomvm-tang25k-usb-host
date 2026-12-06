@@ -10,6 +10,7 @@ defmodule EHLS.USBHost.Control do
   #   * a setting (chirp_ctrl, bulk_ctrl; sof_ctrl, a bit): :snapshot, its fields on the wires;
   #   * a status (chirp_stat, sof_stat, the bulk counters, link_dbg, the last RX CMD): packed on the ULPI clock,
   #     :snapshot back to :sys.
+  #   * ulpi_freq_value: the ULPI clock's cycles (:snapshot) counted at each second's tick in :sys.
   #
   # The PHY's RESET pin is ctrl, as written; the domain :ulpi of the blocks is reset by it too.
   use EHLS, blocks: [EHLS.USBHost]
@@ -164,6 +165,30 @@ defmodule EHLS.USBHost.Control do
 
     input(:bulk_ctrl) |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot) |> bulk_fields()
     |> output([:bulk_en, :bulk_init_toggle, :bulk_endp, :bulk_addr, :bulk_nak_gap])
+  end
+
+  # the ULPI clock's cycles, counted from power-on (outside the domain's reset: the count goes on through it)
+  defhls ulpi_cycles(_tick :: u1, n :: u32) :: {u32, u32} do
+    n2 = (n + 1) &&& 0xFFFFFFFF
+    {n2, n2}
+  end
+
+  # the ULPI clock's frequency in Hz: at each second's tick, the cycles counted since the last one
+  defhls frequency({{tick, _second}, cycles} :: {{u1, u32}, u32}, {last, hz} :: {u32, u32}) :: {u32, {u32, u32}} do
+    {last2, hz2} = if tick == 1, do: {cycles, (cycles - last) &&& 0xFFFFFFFF}, else: {last, hz}
+    {hz2, {last2, hz2}}
+  end
+
+  # ulpi_freq_value: proves the PHY's CLKOUT reaches the pin (0 while it does not)
+  definstance ulpi_freq, on: :fpga do
+    clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
+
+    cycles =
+      (1 :: u1) |> to_clocked(:ulpi) |> transform(0, &ulpi_cycles/2, reset: false) |> cdc(:sys, mode: :snapshot)
+
+    {ticks(1) |> to_clocked(:sys, type: :u32, initial: 0), cycles}
+    |> transform({0, 0}, &frequency/2, initial: 0)
+    |> output(:ulpi_freq_value)
   end
 
   definstance status, on: :fpga do

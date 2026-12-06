@@ -206,6 +206,12 @@ module tb_host_bench;
         wb_read(`CSR_BULK_NAKS, v);
         $fdisplay(log, "cpu bulk naks some %0d", v != 0);
 
+        // ---- src/usb/ulpi.c ulpi_freq: a whole "second" (2 ms here, see gen_bench.py) after the PHY's reset ----
+        wait_sys(200000);
+        wb_read(`CSR_ULPI_FREQ_VALUE, v);
+        $fdisplay(log, "cpu ulpi freq 60 MHz %0d", v >= 119990 && v <= 120010);
+        if (!(v >= 119990 && v <= 120010)) $display("ulpi_freq_value %0d", v);
+
         $fdisplay(log, "end");
         $fclose(log);
         $finish;
