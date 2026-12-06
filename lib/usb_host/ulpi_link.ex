@@ -32,7 +32,7 @@ defmodule EHLS.USBHost.ULPILink do
   `rx_err` if an RxError was seen in it) and `dbg`
   (`{st, reg_pend, drive_en, dir_q, nxt_q, rx_active, wr_nxt2, rx_pkts}`, most significant first).
   """
-  use EHLS
+  use EHLS, blocks: [EHLS.USBHost]
 
   # transmit side
   @idle 0
@@ -286,5 +286,29 @@ defmodule EHLS.USBHost.ULPILink do
     {{data_o, data_oe, stp, reg_done, rdata, tx_ack, tx_done, tx_abort,
       rxcmd, rx_active, rx_data, rx_valid, rx_end, rx_err, dbg},
      {t2, pulses, reg2, r2}}
+  end
+
+  # ---- the block in the package EHLS.USBHost (lib/hls_usb_host.ex), its ports the package's wires ----
+
+  definstance ulpi_link, on: :fpga do
+    clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
+
+    dir = input(:dir, clock: :ulpi)
+    nxt = input(:nxt, clock: :ulpi)
+    data = input(:data, clock: :ulpi)
+    # the pad registers, outside the reset (the PHY drives the bus at power-on: DIR high)
+    dir_q = dir |> reg(:ulpi, initial: 1, reset: false)
+    pads_q = {data |> reg(:ulpi, initial: 0, reset: false), dir_q, nxt |> reg(:ulpi, initial: 0, reset: false),
+              dir_q |> reg(:ulpi, initial: 1, reset: false)}
+
+    {{dir, nxt, data}, pads_q,
+     {input(:reg_req, clock: :ulpi), input(:reg_we, clock: :ulpi), input(:reg_addr, clock: :ulpi),
+      input(:reg_wdata, clock: :ulpi)},
+     {input(:tx_valid, clock: :ulpi), input(:tx_data, clock: :ulpi), input(:tx_last, clock: :ulpi)},
+     reset(:ulpi)}
+    |> to_clocked(:ulpi)
+    |> transform({0, 0, 0, 0}, &link/2, output: :comb)
+    |> output([:data, :data_oe, :stp, :reg_done, :reg_rdata, :tx_ack, :tx_done, :tx_abort,
+               :rxcmd, :rx_active, :rx_data, :rx_valid, :rx_end, :rx_err, :link_dbg_u])
   end
 end

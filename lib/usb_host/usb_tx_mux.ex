@@ -8,7 +8,7 @@ defmodule EHLS.USBHost.TxMux do
   `s_last`, `s_ack`, `s_done`, `s_abort` one bit each, `s_data` one byte each, source 0 lowest. Everything
   to the link and back is combinational (`output: :comb`); the state is the owner, 3 = none.
   """
-  use EHLS
+  use EHLS, blocks: [EHLS.USBHost]
 
   @none 3
 
@@ -53,5 +53,23 @@ defmodule EHLS.USBHost.TxMux do
       end
 
     {{tx_valid, tx_data, tx_last, s_ack, s_done, s_abort}, next}
+  end
+
+  # ---- the block in the package EHLS.USBHost (lib/hls_usb_host.ex), its ports the package's wires ----
+
+  # the three sources (chirp, SOF, transactions) side by side on the mux's ports
+  defhls pack1({c, f, x} :: {u1, u1, u1}) :: u3, do: c ||| (f <<< 1) ||| (x <<< 2)
+  defhls pack8({c, f, x} :: {u8, u8, u8}) :: u24, do: c ||| (f <<< 8) ||| (x <<< 16)
+
+  definstance tx_mux, on: :fpga do
+    clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
+
+    {{input(:c_valid, clock: :ulpi), input(:f_valid, clock: :ulpi), input(:x_valid, clock: :ulpi)} |> pack1(),
+     {input(:c_data, clock: :ulpi), input(:f_data, clock: :ulpi), input(:x_data, clock: :ulpi)} |> pack8(),
+     {input(:c_last, clock: :ulpi), input(:f_last, clock: :ulpi), input(:x_last, clock: :ulpi)} |> pack1(),
+     input(:tx_ack, clock: :ulpi), input(:tx_done, clock: :ulpi), input(:tx_abort, clock: :ulpi)}
+    |> to_clocked(:ulpi)
+    |> transform(3, &mux/2, output: :comb)
+    |> output([:tx_valid, :tx_data, :tx_last, :s_ack, :s_done, :s_abort])
   end
 end

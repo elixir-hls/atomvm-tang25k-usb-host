@@ -11,7 +11,7 @@ defmodule EHLS.USBHost.XactArb do
   clears the owner and the pending command; the latched fields keep their values (`reset: false`, the reset
   an input of the step), as in the hand-written arbiter.
   """
-  use EHLS
+  use EHLS, blocks: [EHLS.USBHost]
 
   @none 0
   @cpu 1
@@ -76,5 +76,24 @@ defmodule EHLS.USBHost.XactArb do
       end
 
     {out, next}
+  end
+
+  # ---- the block in the package EHLS.USBHost (lib/hls_usb_host.ex), its ports the package's wires ----
+
+  definstance xact_arb, on: :fpga do
+    clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
+
+    # (the isochronous OUT port, the FM radio's USB speaker, is not used)
+    {reset(:ulpi),
+     {input(:cpu_start, clock: :ulpi), input(:cpu_kind, clock: :ulpi), input(:cpu_addr, clock: :ulpi),
+      input(:cpu_endp, clock: :ulpi), input(:cpu_data1, clock: :ulpi), input(:cpu_len, clock: :ulpi),
+      input(:cpu_split, clock: :ulpi)},
+     {0, 0, 0, 0, 0} :: {u1, u7, u4, u10, u23},
+     {input(:bulk_req, clock: :ulpi), input(:bulk_addr, clock: :ulpi), input(:bulk_endp, clock: :ulpi)},
+     {input(:x_busy, clock: :ulpi), input(:x_done, clock: :ulpi), input(:x_rx_we, clock: :ulpi)}}
+    |> to_clocked(:ulpi)
+    |> transform({0, 0, 0, 0, 0, 0, 0, 0}, &arb/2, output: :comb, reset: false)
+    |> output([:xa_start, :xa_kind, :xa_addr, :xa_endp, :xa_data1, :xa_len, :xa_split, :bulk_go, :iso_go,
+               :iso_done, :x_from_iso, :cpu_done, :bulk_done, :cpu_rx_we, :bulk_rx_we])
   end
 end

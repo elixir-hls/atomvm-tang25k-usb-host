@@ -11,7 +11,7 @@ defmodule EHLS.USBHost.Control do
   #   * a status (chirp_stat, sof_stat, the bulk counters, link_dbg, the last RX CMD): packed on the ULPI clock,
   #     :snapshot back to :sys.
   #
-  # The PHY's RESET pin is ctrl, as written; the domain :ulpi is reset by it too (EHLS.USBHost.Host).
+  # The PHY's RESET pin is ctrl, as written; the domain :ulpi of the blocks is reset by it too.
   use EHLS, blocks: [EHLS.USBHost]
 
   # the number of the CPU's writes of a command register, the new one in the cycle of the write

@@ -16,7 +16,7 @@ defmodule EHLS.USBHost.BulkIn do
   `rst` clears the transaction and reader state; the counters, the toggle, the packet lengths and the hold
   keep their values, and the banks are written in reset too (`reset: false`, the reset an input of the step).
   """
-  use EHLS
+  use EHLS, blocks: [EHLS.USBHost]
 
   @data0 0xC3
   @data1 0x4B
@@ -107,5 +107,34 @@ defmodule EHLS.USBHost.BulkIn do
       end
 
     {out, next}
+  end
+
+  # ---- the block in the package EHLS.USBHost (lib/hls_usb_host.ex), its ports the package's wires ----
+
+  # the engine's byte to the source usb_bulk_in, and when it offers one
+  defhls iq_byte({_xreq, _valid, data, _pkts, _naks, _errs, _dups, _toggle} ::
+                   {u1, u1, u8, u32, u32, u16, u16, u1}) :: u8,
+         do: data
+
+  defhls iq_valid({_xreq, valid, _data, _pkts, _naks, _errs, _dups, _toggle} ::
+                    {u1, u1, u8, u32, u32, u16, u16, u1}) :: u1,
+         do: valid
+
+  definstance bulk_in, on: :fpga do
+    clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
+
+    offer =
+      {reset(:ulpi), input(:bulk_en, clock: :ulpi), input(:bulk_init_toggle, clock: :ulpi),
+       input(:bulk_addr, clock: :ulpi), input(:bulk_endp, clock: :ulpi), input(:bulk_nak_gap, clock: :ulpi),
+       input(:bulk_go, clock: :ulpi), input(:bulk_done, clock: :ulpi), input(:x_pid, clock: :ulpi),
+       input(:x_flags, clock: :ulpi), input(:x_rx_len, clock: :ulpi), input(:bulk_rx_we, clock: :ulpi),
+       input(:rx_waddr, clock: :ulpi), input(:rx_wbyte, clock: :ulpi), input(:iq_ready, clock: :ulpi)}
+      |> to_clocked(:ulpi)
+      |> transform({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, Tuple.duplicate(0, 1024)},
+                   &step/2, output: :comb, reset: false, memory: [:bank])
+
+    offer |> output([:bulk_req, :m_valid, :m_data, :bulk_pkts_u, :bulk_naks_u, :bulk_errs_u, :bulk_dups_u,
+                     :bulk_toggle])
+    offer |> iq_byte() |> output(:usb_bulk_in, when: offer |> iq_valid())
   end
 end

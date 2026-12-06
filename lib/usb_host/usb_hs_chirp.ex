@@ -24,7 +24,7 @@ defmodule EHLS.USBHost.HSChirp do
   phase counters) keep their values: the state is outside the domain's reset (`reset: false`), the reset an
   input of the step.
   """
-  use EHLS
+  use EHLS, blocks: [EHLS.USBHost]
 
   @idle 0
   @cmd 1
@@ -103,5 +103,23 @@ defmodule EHLS.USBHost.HSChirp do
       end
 
     {out, next}
+  end
+
+  # ---- the block in the package EHLS.USBHost (lib/hls_usb_host.ex), its ports the package's wires ----
+
+  # the chirp's line of the mux's answers; the line state, the low bits of the last RX CMD
+  defhls line0(w :: u3) :: u1, do: w &&& 1
+  defhls linestate(rxcmd :: u8) :: u2, do: rxcmd &&& 3
+
+  definstance hs_chirp, on: :fpga do
+    clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
+
+    {reset(:ulpi), input(:chirp_arm, clock: :ulpi), input(:rxcmd, clock: :ulpi) |> linestate(),
+     input(:chirp_seg_len, clock: :ulpi), input(:chirp_min_pairs, clock: :ulpi),
+     input(:s_ack, clock: :ulpi) |> line0(), input(:s_done, clock: :ulpi) |> line0(),
+     input(:s_abort, clock: :ulpi) |> line0()}
+    |> to_clocked(:ulpi)
+    |> transform({0, 0, 0, 0, 0, 0, 0, 0, 0}, &chirp/2, output: :comb, reset: false)
+    |> output([:c_valid, :c_data, :c_last, :chirp_fires, :chirp_k_seen, :chirp_aborted, :chirp_busy])
   end
 end

@@ -19,7 +19,8 @@ for NAME in "$@"; do
   mkdir -p "$T/ebin"
   # the block's steps (lib/usb_host/<name>.ex, compiled with the package too), when they are kept apart
   STEPS="$HERE/../../lib/usb_host/$NAME.ex"
-  [ ! -f "$STEPS" ] || elixirc -o "$T/ebin" -pa "$EBIN" "$STEPS"
+  # (a block's module places it in the package too: the package's module with it)
+  [ ! -f "$STEPS" ] || elixirc -o "$T/ebin" -pa "$EBIN" "$HERE/../../lib/hls_usb_host.ex" "$STEPS"
   elixirc -o "$T/ebin" -pa "$EBIN" "$HERE/${NAME}_ports.ex"
   EHLS_OUT_DIR="$T/out" elixirc -o "$T/ebin" -pa "$T/ebin" -pa "$EBIN" "$HERE/$NAME.ex"
   # the ports module: the one compiled from <name>_ports.ex (it has ports/0 and gateware/0)

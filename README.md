@@ -67,11 +67,11 @@ signal knocks the PHY out.
 
 ## The host in elixir-hls
 
-`EHLS.USBHost` is a package written in elixir-hls: its circuits (`EHLS.USBHost.Host`, the blocks
-on wires on the PHY's 60 MHz clock; `EHLS.USBHost.Control`, the CPU's registers `usbh_*` and the
-crossings between the two clocks) are compiled with the application, like its own. Each block is
-one `definstance` with one clocked `transform` whose state is the block's registers; the steps are
-in lib/usb_host/, one module per block.
+`EHLS.USBHost` is a package written in elixir-hls: its circuits are compiled with the
+application, like its own. Each block is a module of lib/usb_host/ with its step, a clocked
+`transform` whose state is the block's registers, and one `definstance` placing it on the
+package's wires on the PHY's 60 MHz clock; `EHLS.USBHost.Control` has the CPU's registers
+`usbh_*` and the crossings between the two clocks.
 
 Two simulations check it (iverilog 12):
 

@@ -1,8 +1,10 @@
 defmodule EHLS.USBHost do
   @moduledoc """
   USB 2.0 high-speed host for elixir-hls / atomvm-tang25k-hls (`EHLS.Blocks`), on a USB3300 ULPI PHY, written in
-  elixir-hls: the package's circuits (`EHLS.USBHost.Host`, the blocks; `EHLS.USBHost.Control`, the CPU's
-  registers) on its pads.
+  elixir-hls: the package's circuits on its pads. Each block's module (lib/usb_host/) places its own step on the
+  package's wires on the ULPI clock; `EHLS.USBHost.Control` has the CPU's registers and the crossings between the
+  clocks. The domain :ulpi is reset by the CPU's ctrl (the PHY's reset) and the SoC's reset, released on the ULPI
+  clock (the PHY stops that clock while it is in reset).
 
       use EHLS, blocks: [EHLS.USBHost]                           # USB3300 on J4 / J5
       use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0"]}]   # other pins than the defaults
@@ -41,7 +43,7 @@ defmodule EHLS.USBHost do
   @inputs [clock: :ulpi_clk, min: 1.5, max: 5.5]
   @outputs [clock: :ulpi_clk, setup: 5.5, hold: 0.5]
 
-  # the wires between the circuits (EHLS.USBHost.Host, EHLS.USBHost.Control), all on the ULPI clock
+  # the wires between the circuits (the blocks, EHLS.USBHost.Control), all on the ULPI clock
   @wires %{
     # the link: a register access, the packet to send, what it receives
     reg_req: 1, reg_we: 1, reg_addr: 6, reg_wdata: 8, reg_done: 1, reg_rdata: 8,
@@ -84,7 +86,9 @@ defmodule EHLS.USBHost do
   def peripherals, do: []
 
   @impl true
-  def circuits, do: [EHLS.USBHost.Host, EHLS.USBHost.Control]
+  def circuits,
+    do: [EHLS.USBHost.ULPILink, EHLS.USBHost.TxMux, EHLS.USBHost.HSChirp, EHLS.USBHost.SOF, EHLS.USBHost.XactArb,
+         EHLS.USBHost.Xact, EHLS.USBHost.BulkIn, EHLS.USBHost.Bufs, EHLS.USBHost.Control]
 
   @impl true
   def endpoints(options) do

@@ -32,7 +32,7 @@ defmodule EHLS.USBHost.Xact do
   `rst` puts the state machine back to idle and drops the `done` / `buf_rx_we` pulses; the other registers
   keep their values: the state is outside the domain's reset (`reset: false`), the reset an input of the step.
   """
-  use EHLS
+  use EHLS, blocks: [EHLS.USBHost]
 
   @k_setup 0
   @k_out 1
@@ -365,5 +365,30 @@ defmodule EHLS.USBHost.Xact do
       end
 
     {out, next}
+  end
+
+  # ---- the block in the package EHLS.USBHost (lib/hls_usb_host.ex), its ports the package's wires ----
+
+  # the transactions' line of the mux's answers
+  defhls line2(w :: u3) :: u1, do: (w >>> 2) &&& 1
+
+  definstance xact, on: :fpga do
+    clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
+
+    {reset(:ulpi),
+     {input(:xa_start, clock: :ulpi), input(:xa_kind, clock: :ulpi), input(:xa_addr, clock: :ulpi),
+      input(:xa_endp, clock: :ulpi), input(:xa_data1, clock: :ulpi), input(:xa_len, clock: :ulpi),
+      input(:xa_split, clock: :ulpi)},
+     input(:sof_en, clock: :ulpi), input(:uf_timer, clock: :ulpi),
+     {input(:s_ack, clock: :ulpi) |> line2(), input(:s_done, clock: :ulpi) |> line2(),
+      input(:s_abort, clock: :ulpi) |> line2()},
+     {input(:rx_active, clock: :ulpi), input(:rx_valid, clock: :ulpi), input(:rx_data, clock: :ulpi),
+      input(:rx_end, clock: :ulpi), input(:rx_err, clock: :ulpi)},
+     input(:buf_tx_rbyte, clock: :ulpi)}
+    |> to_clocked(:ulpi)
+    |> transform({{0, 0, 0, 0, 0, 0, 0}, {0, 0, 0xFFFF, 0}, {0, 0, 0, 0xFFFF}, {0, 0, 0, 0, 0, 0, 0, 0}},
+                 &xact/2, output: :comb, reset: false)
+    |> output([:x_valid, :x_data, :x_last, :buf_tx_raddr, :x_busy, :x_rx_we, :rx_waddr, :rx_wbyte,
+               :x_done, :x_pid, :x_rx_len, :x_flags, :x_count])
   end
 end

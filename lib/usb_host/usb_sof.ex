@@ -19,7 +19,7 @@ defmodule EHLS.USBHost.SOF do
   counters keep their values: the state is outside the domain's reset (`reset: false`), the reset is an
   input of the step.
   """
-  use EHLS
+  use EHLS, blocks: [EHLS.USBHost]
 
   # one bit of the CRC5 shift register (x^5 + x^2 + 1)
   defhls crc_bit(c :: u5, d :: u1) :: u5 do
@@ -108,5 +108,24 @@ defmodule EHLS.USBHost.SOF do
       end
 
     {out, next}
+  end
+
+  # ---- the block in the package EHLS.USBHost (lib/hls_usb_host.ex), its ports the package's wires ----
+
+  # the SOF generator's line of the mux's answers
+  defhls line1(w :: u3) :: u1, do: (w >>> 1) &&& 1
+
+  definstance sof, on: :fpga do
+    clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
+
+    # a microframe, 125 us, is 7500 ULPI clocks
+    {reset(:ulpi), input(:sof_en, clock: :ulpi), input(:frame_load, clock: :ulpi),
+     input(:frame_init, clock: :ulpi), 7500 :: u16,
+     input(:s_ack, clock: :ulpi) |> line1(), input(:s_done, clock: :ulpi) |> line1(),
+     input(:s_abort, clock: :ulpi) |> line1()}
+    |> to_clocked(:ulpi)
+    |> transform({0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, &sof/2, output: :comb, reset: false)
+    |> output([:f_valid, :f_data, :f_last, :sof_frame_u, :sof_uframe, :sof_pulse, :uf_timer, :sof_sent,
+               :sof_missed])
   end
 end

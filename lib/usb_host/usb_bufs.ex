@@ -10,12 +10,26 @@ defmodule EHLS.USBHost.Bufs do
   at `tx_addr`, a field of the state as a memory read is; RX takes `rx_wbyte` at `rx_waddr` at the clock
   `rx_we` is 1.
   """
-  use EHLS
+  use EHLS, blocks: [EHLS.USBHost]
 
   defhls step({tx_raddr, rx_we, rx_waddr, rx_wbyte} :: {u9, u1, u9, u8},
               {tx_addr, tx, rx} :: {u9, tuple(u8, 512), tuple(u8, 512)}) ::
           {u8, {u9, tuple(u8, 512), tuple(u8, 512)}} do
     rx2 = if rx_we == 1, do: put_elem(rx, rx_waddr, rx_wbyte), else: rx
     {elem(tx, tx_addr), {tx_raddr, tx, rx2}}
+  end
+
+  # ---- the block in the package EHLS.USBHost (lib/hls_usb_host.ex), its ports the package's wires ----
+
+  definstance bufs, on: :fpga do
+    # (no reset: the memories and the read address keep what they hold, as the hand-written buffers)
+    clock_domain(:ulpi_mem, clock: :ulpi_clk)
+
+    {input(:buf_tx_raddr, clock: :ulpi_mem), input(:cpu_rx_we, clock: :ulpi_mem), input(:rx_waddr, clock: :ulpi_mem),
+     input(:rx_wbyte, clock: :ulpi_mem)}
+    |> to_clocked(:ulpi_mem)
+    |> transform({0, Tuple.duplicate(0, 512), Tuple.duplicate(0, 512)}, &step/2,
+         output: :comb, memory: [tx: :tx_buf, rx: :rx_buf])
+    |> output(:buf_tx_rbyte)
   end
 end
