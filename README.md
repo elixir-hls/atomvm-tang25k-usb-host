@@ -40,8 +40,12 @@ Underneath is one Elixir process, `EHLS.USBHost.Driver` (lib/usb_host_driver.ex)
 registers and packet buffers (through the runtime's `reg_read` / `reg_write` / `memory_read` / `memory_write`),
 so that its callers take turns: the PHY's registers over ULPI, the bus reset around the package's circuit (VBUS,
 the attach, the reset with the high-speed handshake, the recovery), control transfers with retries (the step
-below), enumeration with split transactions for full-speed devices behind a hub. `mix test` runs it against a
-model of the bus (test/support/fake_usb.ex): the registers the host has, a hub, devices behind it.
+below), enumeration with split transactions for full-speed devices behind a hub. Its time is the package's
+microframe count (`uframe`, counted on the PHY's clock whether SOF runs or not): the microframes since it last
+looked go to the step as one event. `mix test` runs it against a model of the bus (test/support/fake_usb.ex):
+the registers the host has, a hub, devices behind it; test/driver_random_test.exs gives it random answers (NAKs,
+errors, NYETs, a CPU looking late) and checks what must hold whatever they are (it ends, the 500 ms NAK limit,
+success when nothing should fail it).
 
 The hardware is written in elixir-hls (lib/hls_usb_host.ex and the modules beside it in lib/): the ULPI link layer,
 SOF, the HS chirp, the bus reset (SE0, the chirp, high speed and SOF in one step on the PHY's
@@ -101,12 +105,13 @@ say. `test/bench/run.sh` builds the whole host twice as a SoC without a CPU, the
 package and the hand-written host of gateware/usbh.py, and drives both as the driver does (the PHY's
 registers, bus reset with the HS handshake (the package's `reset_cmd` against the CPU's steps), SOF,
 a control transfer, NAK, PING, OUT, data at an offset in the buffers (the package's `xfer_off`
-against offset 0), the bulk IN engine, the ULPI clock's frequency, register commands written while CLKOUT is stopped) on a USB3300
+against offset 0), the bulk IN engine, the ULPI clock's frequency, the microframe count (the package's), register commands written while CLKOUT is stopped) on a USB3300
 model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU reads and what the device
 sees must be as in test/bench/expected.log.
 
 The control transfer is a step too, `EHLS.USBHost.Ctrl.ctrl_step` (lib/usb_ctrl.ex): one event at a time (a
-request, a transaction's answer, a microframe), one action back (the next transaction, or the transfer's end), as
+request, a transaction's answer, microframes passed: one at each SOF in a circuit, any number from the CPU), one
+action back (the next transaction, or the transfer's end), as
 the USB 2.0 specification has it (NAKs for 500 ms, errors, repeated packets, NYET and PING, STALL, split
 transactions behind a hub). `ELIXIR_HLS=../elixir-hls mix test` runs it against a device model written in Elixir
 (test/support/).

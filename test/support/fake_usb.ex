@@ -51,7 +51,18 @@ defmodule FakeUSB do
       nak: false,
       hang: nil,
       # the next `nyet` complete-splits answered NYET, 3 microframes passing with each
-      nyet: 0
+      nyet: 0,
+      # the ULPI clock stopped: the microframe count stands at frozen_at
+      frozen: false,
+      frozen_at: 0,
+      # a script of {outcome, microframes passing before the answer} for the answers (a start-split's aside):
+      # :ok as the device answers, :nak, :err (a timeout), :nyet (a complete-split's, its time passing while the
+      # CPU waits for the next microframe: at the second read of the time after; else as :ok); then as usual.
+      # answers: {pid, flags, time, a start-split's} of each answer, newest first
+      script: [],
+      answers: [],
+      # {reads, jump}: the jump passes at that many reads of the time from now (a CPU looking late)
+      late: nil
     }
 
     {:ok, pid} = Agent.start_link(fn -> state end)
@@ -82,8 +93,22 @@ defmodule FakeUSB do
     end
   end
 
-  def read(pid, :sof_stat), do: Agent.get_and_update(pid, fn s -> s = tick(s, 1); {s.sent <<< 16, s} end)
+  def read(pid, :sof_stat), do: Agent.get_and_update(pid, fn s -> s = s |> tick(1) |> late(); {s.sent <<< 16, s} end)
+
+  # the microframe count on the ULPI clock: the fake's time, standing still while `frozen` (no ULPI clock)
+  def read(pid, :uframe) do
+    Agent.get_and_update(pid, fn s ->
+      s = s |> tick(1) |> late()
+
+      {(if s.frozen, do: s.frozen_at, else: s.ms) &&& 0xFFFF, s}
+    end)
+  end
   def read(pid, reg), do: Agent.get(pid, &Map.get(&1.regs, reg, 0))
+
+  # a read of the time: a late look's jump passes at its turn
+  defp late(%{late: {1, jump}} = s), do: %{tick(s, jump) | late: nil}
+  defp late(%{late: {k, jump}} = s), do: %{s | late: {k - 1, jump}}
+  defp late(s), do: s
 
   def write(pid, reg, value), do: Agent.update(pid, &do_write(&1, reg, value))
 
@@ -100,7 +125,7 @@ defmodule FakeUSB do
   end
 
   def sleep_ms(pid, ms), do: Agent.update(pid, &tick(&1, 8 * ms))
-  def now_ms(pid), do: Agent.get_and_update(pid, fn s -> s = tick(s, 1); {div(s.ms, 8), s} end)
+  def now_ms(pid), do: Agent.get_and_update(pid, fn s -> s = s |> tick(1) |> late(); {div(s.ms, 8), s} end)
 
   defp tick(s, uframes), do: %{s | ms: s.ms + uframes, sent: if(s.sof, do: (s.sent + uframes) &&& 0xFFFF, else: s.sent)}
 
@@ -141,7 +166,9 @@ defmodule FakeUSB do
     len = v >>> 16 &&& 0x3FF
     out = for i <- 0..(len - 1)//1, into: <<>>, do: <<:binary.at(s.tx, rem(s.off + i, 512))>>
     s = %{s | log: [{kind, addr, data1, len, s.off, s.split} | s.log]}
-    {{pid, flags, bytes}, s} = transaction(s, kind, addr, data1, out)
+    {{pid, flags, bytes}, s} = scripted(s, kind, addr, data1, out)
+    ss = s.split != 0 and (s.split &&& 2) == 0
+    s = %{s | answers: [{pid, flags, s.ms, ss} | s.answers]}
     rx = Enum.reduce(Enum.with_index(:binary.bin_to_list(bytes)), s.rx, fn {b, i}, rx ->
       put_byte(rx, rem(s.off + i, 512), b)
     end)
@@ -153,6 +180,20 @@ defmodule FakeUSB do
   defp put_byte(buf, i, b), do: binary_part(buf, 0, i) <> <<b>> <> binary_part(buf, i + 1, 511 - i)
 
   # ---- the bus ----
+
+  defp scripted(%{script: [{outcome, jump} | rest]} = s, kind, addr, data1, out)
+       when s.split == 0 or (s.split &&& 2) != 0 do
+    s = %{s | script: rest}
+
+    case outcome do
+      :nak -> {{0x5A, 0, <<>>}, tick(s, jump)}
+      :err -> {{0, 1, <<>>}, tick(s, jump)}
+      :nyet when s.split != 0 -> {{0x96, 0, <<>>}, %{s | late: {2, jump}}}
+      _ -> transaction(tick(s, jump), kind, addr, data1, out)
+    end
+  end
+
+  defp scripted(s, kind, addr, data1, out), do: transaction(s, kind, addr, data1, out)
 
   defp transaction(%{nak: true} = s, _kind, _addr, _data1, _out), do: {{0x5A, 0, <<>>}, s}
 
@@ -294,4 +335,10 @@ defmodule FakeUSB do
 
   defp cut(:stall, _), do: :stall
   defp cut(data, wlength), do: binary_part(data, 0, min(byte_size(data), wlength))
+end
+
+defmodule FakeHW do
+  @moduledoc false
+  # EHLS.USBHost.HW's functions on the FakeUSB in :persistent_term (FakeHW), for the driver's tests
+  use FakeUSB
 end

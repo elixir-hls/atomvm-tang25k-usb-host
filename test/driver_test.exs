@@ -1,7 +1,3 @@
-defmodule FakeHW do
-  use FakeUSB
-end
-
 defmodule DriverTest do
   # EHLS.USBHost.Driver on FakeUSB: the bus reset's register steps, control transfers through the package's
   # registers, enumeration through a hub
@@ -141,6 +137,17 @@ defmodule DriverTest do
     :ok = GenServer.call(drv, :bus_reset)
     {:ok, 2, _} = GenServer.call(drv, :enumerate)
     assert {:ok, desc32} == GenServer.call(drv, {:ctrl_in, 3, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
+  end
+
+  test "the microframe count standing still after a NYET (no ULPI clock): -ETIMEDOUT, not a wait without end" do
+    {fake, drv} =
+      start({:hub, %{1 => %{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg},
+                     2 => %{speed: :full, desc: @speaker_desc, cfg: @speaker_cfg}}})
+
+    :ok = GenServer.call(drv, :bus_reset)
+    {:ok, 2, _} = GenServer.call(drv, :enumerate)
+    Agent.update(fake, &%{&1 | nyet: 1, frozen: true, frozen_at: &1.ms})
+    assert {:error, {-116, 1, 0}} == GenServer.call(drv, {:ctrl_in, 3, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
   end
 
   test "the engine never finishing: -ETIMEDOUT with the stage and the last PID" do

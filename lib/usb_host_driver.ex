@@ -306,7 +306,7 @@ defmodule EHLS.USBHost.Driver do
     s.hw.tx_write(0, setup <> data)
     d = if dir == :in, do: 1, else: 0
     {action, st} = Ctrl.ctrl_step({{1, d, addr, len, 0, 0, 0}, route}, @ctrl_idle)
-    run(s, route, action, st, clock_start(s))
+    run(s, route, action, st, uframe(s))
   end
 
   defp run(_s, _route, {2, _xact, reply}, _st, _last) do
@@ -337,41 +337,43 @@ defmodule EHLS.USBHost.Driver do
 
       :timeout ->
         # the engine did not finish (no ULPI clock?): the stage and the last PID the step had
-        stage = elem(st, 0)
-        {:error, {@etimedout, if(stage == 4, do: 2, else: stage), elem(st, 13)}}
+        timed_out(st)
     end
   end
 
   defp run(s, route, {0, _, _}, st, last) do
-    # waiting for the next microframe (a complete-split after a NYET): until one has passed, or 1 ms for sure when
-    # SOF does not run; all of them one event
-    {n, last} = wait_uframe(s, last, s.hw.now_ms())
-    {action, st} = uframes(route, st, n)
-    run(s, route, action, st, last)
+    # waiting for the next microframe (a complete-split after a NYET): all that passed, one event
+    case wait_uframe(s, last, s.hw.now_ms() + 2) do
+      {n, last} ->
+        {action, st} = uframes(route, st, n)
+        run(s, route, action, st, last)
+
+      :timeout ->
+        # the microframe count stands still: no ULPI clock
+        timed_out(st)
+    end
   end
 
-  # The step's time: {SOF count last read, SOF microframes since the transfer's start, ms at its start, microframes
-  # given to the step}. Elapsed is the larger of the two counts from the start (SOF's, or the clock's at 8 a
-  # millisecond when SOF has stopped), so neither is counted twice.
-  defp clock_start(s), do: {sof_sent(s), 0, s.hw.now_ms(), 0}
-
-  # {microframes not given to the step yet, the time}
-  defp elapsed(s, {sof_last, sof_acc, ms0, given}) do
-    sof = sof_sent(s)
-    sof_acc = sof_acc + ((sof - sof_last) &&& 0xFFFF)
-    total = max(sof_acc, (s.hw.now_ms() - ms0) * 8)
-    n = min(max(total - given, 0), 4000)
-    {n, {sof, sof_acc, ms0, given + n}}
+  defp timed_out(st) do
+    stage = elem(st, 0)
+    {:error, {@etimedout, if(stage == 4, do: 2, else: stage), elem(st, 13)}}
   end
 
-  defp wait_uframe(s, last, ms_start) do
-    {n, now} = elapsed(s, last)
+  # The step's time is the package's microframe count (uframe), counted on the ULPI clock whether SOF runs or not:
+  # one source, read now and then, its difference since the last read given to the step as one event.
+  defp uframe(s), do: s.hw.read(:uframe) &&& 0xFFFF
 
-    cond do
-      n > 0 -> {n, now}
-      # no SOF and the clock still behind what was given: one microframe after 1 ms or more
-      s.hw.now_ms() >= ms_start + 2 -> {1, put_elem(now, 3, elem(now, 3) + 1)}
-      true -> wait_uframe(s, now, ms_start)
+  # {microframes since last, the count now}
+  defp elapsed(s, last) do
+    now = uframe(s)
+    {(now - last) &&& 0xFFFF, now}
+  end
+
+  # until a microframe has passed, or :timeout when the count stands still past the deadline (ms)
+  defp wait_uframe(s, last, deadline) do
+    case elapsed(s, last) do
+      {0, _} -> if s.hw.now_ms() > deadline, do: :timeout, else: wait_uframe(s, last, deadline)
+      found -> found
     end
   end
 

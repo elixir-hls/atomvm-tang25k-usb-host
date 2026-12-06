@@ -344,6 +344,11 @@ defmodule EHLS.USBHost.Control do
   end
 
   # the ULPI clock's cycles, counted from power-on (outside the domain's reset: the count goes on through it)
+  # the microframe count: 7500 ULPI clocks (125 us) each, whether SOF runs or not
+  defhls uframe_count(_tick :: u1, {cyc, n} :: {u13, u16}) :: {u16, {u13, u16}} do
+    if cyc == 7499, do: {(n + 1) &&& 0xFFFF, {0, (n + 1) &&& 0xFFFF}}, else: {n, {cyc + 1, n}}
+  end
+
   defhls ulpi_cycles(_tick :: u1, n :: u32) :: {u32, u32} do
     n2 = (n + 1) &&& 0xFFFFFFFF
     {n2, n2}
@@ -396,5 +401,8 @@ defmodule EHLS.USBHost.Control do
     |> to_clocked(:ulpi) |> bulk_err() |> cdc(:sys, mode: :snapshot) |> output(:bulk_err)
 
     input(:link_dbg_u, clock: :ulpi) |> to_clocked(:ulpi) |> cdc(:sys, mode: :snapshot) |> output(:link_dbg)
+
+    (1 :: u1) |> to_clocked(:ulpi) |> transform({0, 0}, &uframe_count/2, reset: false)
+    |> cdc(:sys, mode: :snapshot) |> output(:uframe)
   end
 end

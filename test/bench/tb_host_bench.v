@@ -132,7 +132,7 @@ module tb_host_bench;
         end
     endtask
 
-    reg [31:0] v, w0;
+    reg [31:0] v, w0, w1, w2;
     integer t;
 
     // progress on stdout, the log flushed, and a limit (20 ms of simulated time)
@@ -305,6 +305,23 @@ module tb_host_bench;
         wait_sys(2000);
         wb_read(`CSR_RESET_STAT, v);
         if (!v[0]) $fdisplay(log, "pkg: reset_stat not done after the PHY's reset");
+        // uframe counts microframes (6250 sys clocks) with SOF off, and as SOF does with it on
+        wb_write(`CSR_SOF_CTRL, 0);
+        wait_sys(100);
+        wb_read(`CSR_UFRAME, w0);
+        wait_sys(3 * 6250);
+        wb_read(`CSR_UFRAME, v);
+        if (v[15:0] - w0[15:0] < 2 || v[15:0] - w0[15:0] > 4)
+            $fdisplay(log, "pkg: uframe %0d in 3 microframes with SOF off", v[15:0] - w0[15:0]);
+        wb_write(`CSR_SOF_CTRL, 1);
+        wait_sys(200);
+        wb_read(`CSR_UFRAME, w0);
+        wb_read(`CSR_SOF_STAT, w1);
+        wait_sys(4 * 6250);
+        wb_read(`CSR_UFRAME, v);
+        wb_read(`CSR_SOF_STAT, w2);
+        if ((v[15:0] - w0[15:0]) - (w2[31:16] - w1[31:16]) > 1 && (w2[31:16] - w1[31:16]) - (v[15:0] - w0[15:0]) > 1)
+            $fdisplay(log, "pkg: uframe %0d, SOF %0d in 4 microframes", v[15:0] - w0[15:0], w2[31:16] - w1[31:16]);
         phy_log = log;
 `endif
 
