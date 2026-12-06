@@ -1,7 +1,7 @@
 defmodule EHLS.USBHost do
   @moduledoc """
   USB 2.0 high-speed host for elixir-hls / atomvm-tang25k-hls (`EHLS.Blocks`), on a USB3300 ULPI PHY, written in
-  elixir-hls: the package's circuits on its pads. Each block's module (lib/usb_host/) places its own step on the
+  elixir-hls: the package's circuits on its pads. Each block's module (lib/, beside this one) places its own step on the
   package's wires on the ULPI clock; `EHLS.USBHost.Control` has the CPU's registers and the crossings between the
   clocks. The domain :ulpi is reset by the CPU's ctrl (the PHY's reset) and the SoC's reset, released on the ULPI
   clock (the PHY stops that clock while it is in reset).

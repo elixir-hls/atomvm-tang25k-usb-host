@@ -1,6 +1,6 @@
 #!/bin/sh
 # Generates gateware/rtl/usb/<name>_ehls.v from gateware/ehls/<name>.ex (its ports in <name>_ports.ex, its steps in
-# lib/usb_host/<name>.ex when the package's circuits use them too):
+# lib/<name>.ex when the package's circuits use them too):
 #   ELIXIR_HLS=<elixir-hls checkout> CIRCT_BIN=<CIRCT bin directory> sh gateware/ehls/gen_ehls.sh <name>...
 # with <name> a module of gateware/ehls (usb_sof, usb_bufs, ...). elixir-hls compiles the module (its wiring
 # and its combinational circuit as MLIR), CIRCT makes the circuit Verilog, gen_ehls.py the module around it.
@@ -17,8 +17,8 @@ EBIN="$ELIXIR_HLS/_build/dev/lib/elixir_hls/ebin"
 for NAME in "$@"; do
   T=$(mktemp -d)
   mkdir -p "$T/ebin"
-  # the block's steps (lib/usb_host/<name>.ex, compiled with the package too), when they are kept apart
-  STEPS="$HERE/../../lib/usb_host/$NAME.ex"
+  # the block's steps (lib/<name>.ex, compiled with the package too), when they are kept apart
+  STEPS="$HERE/../../lib/$NAME.ex"
   # (a block's module places it in the package too: the package's module with it)
   [ ! -f "$STEPS" ] || elixirc -o "$T/ebin" -pa "$EBIN" "$HERE/../../lib/hls_usb_host.ex" "$STEPS"
   elixirc -o "$T/ebin" -pa "$EBIN" "$HERE/${NAME}_ports.ex"

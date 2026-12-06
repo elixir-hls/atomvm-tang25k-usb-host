@@ -41,7 +41,7 @@ handshake and SOF, the bulk IN engine (`usbh.h`), transactions and control trans
 retries (`usb_xfer.h`), enumeration with split transactions for full-speed devices behind a
 hub (`usb_enum.h`).
 
-The hardware is written in elixir-hls (lib/hls_usb_host.ex, lib/usb_host/): the ULPI link layer,
+The hardware is written in elixir-hls (lib/hls_usb_host.ex and the modules beside it in lib/): the ULPI link layer,
 SOF, the HS chirp, transactions, the bulk IN engine (two 512-byte banks, NAK pacing), the
 transaction arbiter, the packet buffers, and the CPU's registers across to the PHY's clock. The
 link gives a packet up when the PHY does not take its TXCMD (255 clocks without NXT) instead of
@@ -68,7 +68,7 @@ signal knocks the PHY out.
 ## The host in elixir-hls
 
 `EHLS.USBHost` is a package written in elixir-hls: its circuits are compiled with the
-application, like its own. Each block is a module of lib/usb_host/ with its step, a clocked
+application, like its own. Each block is a module of lib/ with its step, a clocked
 `transform` whose state is the block's registers, and one `definstance` placing it on the
 package's wires on the PHY's 60 MHz clock; `EHLS.USBHost.Control` has the CPU's registers
 `usbh_*` and the crossings between the two clocks.

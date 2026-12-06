@@ -17,7 +17,7 @@ trap 'rm -rf $T' EXIT
 (cd "$ELIXIR_HLS" && mix compile >/dev/null)
 EBIN="$ELIXIR_HLS/_build/dev/lib/elixir_hls/ebin"
 mkdir -p "$T/ebin" "$T/hw"
-(cd "$ROOT" && EHLS_OUT_DIR="$T/hw" EHLS_SOC=litex elixirc -o "$T/ebin" -pa "$EBIN" lib/hls_usb_host.ex lib/usb_host/*.ex)
+(cd "$ROOT" && EHLS_OUT_DIR="$T/hw" EHLS_SOC=litex elixirc -o "$T/ebin" -pa "$EBIN" lib/*.ex)
 python3 "$ELIXIR_HLS/priv/gen_manifest.py" "$T/hw" >/dev/null
 for f in "$T"/hw/*.comb.mlir; do
   bash "$ELIXIR_HLS/priv/compile_comb.sh" "$f" "${f%.mlir}.sv"
