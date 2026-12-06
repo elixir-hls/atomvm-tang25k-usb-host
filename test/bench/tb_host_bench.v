@@ -10,6 +10,7 @@ module tb_host_bench;
     always #10 sys_clk = ~sys_clk;              // 50 MHz
     reg osc = 1'b0;
     always #8.333 osc = ~osc;                   // 60 MHz, the PHY's
+    reg osc_en = 1'b1;                          // 0: CLKOUT stopped without a reset (changed while osc is low)
     reg sys_rst = 1'b1;
 
     reg  [29:0] wb_adr = 30'd0;
@@ -38,7 +39,7 @@ module tb_host_bench;
 `endif
 
     ulpi_phy_model #(.DEV_ADDR(0), .BULK_PACKETS(6)) phy (
-        .clk_free(osc), .reset(phy_rst), .clk(ulpi_clk), .data(data), .dir(dir), .nxt(nxt), .stp(stp), .log(log));
+        .clk_free(osc & osc_en), .reset(phy_rst), .clk(ulpi_clk), .data(data), .dir(dir), .nxt(nxt), .stp(stp), .log(log));
 
     // ---- the CPU's bus ----
     task wb_write(input [31:0] a, input [31:0] d);
@@ -206,11 +207,27 @@ module tb_host_bench;
         wb_read(`CSR_BULK_NAKS, v);
         $fdisplay(log, "cpu bulk naks some %0d", v != 0);
 
-        // ---- src/usb/ulpi.c ulpi_freq: a whole "second" (2 ms here, see gen_bench.py) after the PHY's reset ----
-        wait_sys(200000);
+        // ---- src/usb/ulpi.c ulpi_freq: three and a half "seconds" (2 ms each here, see gen_bench.py) after the PHY's
+        // reset: the package's meter takes the two ticks after a reset as where the next second starts ----
+        wait_sys(700000);
         wb_read(`CSR_ULPI_FREQ_VALUE, v);
         $fdisplay(log, "cpu ulpi freq 60 MHz %0d", v >= 119990 && v <= 120010);
         if (!(v >= 119990 && v <= 120010)) $display("ulpi_freq_value %0d", v);
+
+        // ---- two register reads written while CLKOUT is stopped (no reset): when it is back the newest one runs,
+        // alone, and the answer is its own (usbh.py's handshake) ----
+        @(negedge osc) osc_en = 1'b0;
+        wb_write(`CSR_REG_CMD, 32'h00);
+        wait_sys(50);
+        wb_write(`CSR_REG_CMD, 32'h01);
+        wait_sys(50);
+        @(negedge osc) osc_en = 1'b1;
+        v = 0;
+        for (t = 0; t < 2000 && !v[8]; t = t + 1) wb_read(`CSR_REG_STAT, v);
+        $fdisplay(log, "cpu ulpi newest of two reads while stopped: done %0d data %h", v[8], v[7:0]);
+        wait_sys(2000);
+        wb_read(`CSR_REG_STAT, v);
+        $fdisplay(log, "cpu ulpi after it: done %0d data %h", v[8], v[7:0]);
 
         $fdisplay(log, "end");
         $fclose(log);

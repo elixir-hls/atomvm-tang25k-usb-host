@@ -92,12 +92,19 @@ ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
 
 `test/sim/run.sh` runs each block's step next to the hand-written Verilog it replaces
 (gateware/rtl/usb/, the comparisons in gateware/ehls/, their Verilog from
-`gateware/ehls/gen_ehls.sh`) on random traffic, with resets in between, and compares every output
-in every cycle. `test/bench/run.sh` builds the whole host twice as a SoC without a CPU, the
+`gateware/ehls/gen_ehls.sh`) on random traffic, with resets in between, and compares their outputs
+in every cycle; where the two leave a value undefined (data while it is not valid, the link's debug
+counters and last RX CMD from a reset until both have a new one) the testbench skips it, as its comments
+say. `test/bench/run.sh` builds the whole host twice as a SoC without a CPU, the
 package and the hand-written host of gateware/usbh.py, and drives both as the C does (the PHY's
 registers, bus reset with the HS handshake, SOF, a control transfer, NAK, PING, OUT, the bulk IN
-engine) on a USB3300 model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU
-reads and what the device sees must be as in test/bench/expected.log.
+engine, the ULPI clock's frequency, register commands written while CLKOUT is stopped) on a USB3300
+model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU reads and what the device
+sees must be as in test/bench/expected.log.
+
+The CPU writes the packet buffers in whole 32-bit words, as src/usb/ does: a write with only some
+byte enables set writes the whole word (elixir-hls memories), where gateware/usbh.py kept the other
+bytes. `EHLS.Memory`'s `put_elem` reads the word and writes it back with one element changed.
 
 ## The soft PHY
 

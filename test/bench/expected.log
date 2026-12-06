@@ -54,4 +54,7 @@ cpu bulk packets 6
 cpu bulk errors 0 dups 0
 cpu bulk naks some 1
 cpu ulpi freq 60 MHz 1
+reg read 01 04
+cpu ulpi newest of two reads while stopped: done 1 data 04
+cpu ulpi after it: done 1 data 04
 end

@@ -2,11 +2,13 @@ defmodule EHLS.USBHost.Control do
   @moduledoc false
   # The CPU's registers (usbh_*, in :sys) and the host's blocks (the wires, on the ULPI clock), across the clocks:
   #
-  #   * a command (reg_cmd, xfer_cmd, sof_frame): its written: event and value, with the number the CPU's write has
-  #     in :sys, cross as one event (:fifo); a step on the ULPI clock starts it and answers with its number and its
-  #     result, an event back. `done` in :sys: the answer's number is the last one issued. A command written while
-  #     the ULPI clock is stopped or in reset is lost (the queue is reset with it); the C waits for the PHY after its
-  #     reset, and gives up on an access after a time;
+  #   * a command (reg_cmd, xfer_cmd, sof_frame): its value, with the number of the CPU's writes counted in :sys,
+  #     crosses as a snapshot, the newest one; a step on the ULPI clock starts it when its number is new and nothing
+  #     of its kind is under way, keeps it to its end and answers with that number and its result, an event back
+  #     (usbh.py's handshake: a command written meanwhile runs after it, the newest of them). `done` in :sys: the
+  #     answer's number is the last one issued. The first number after a reset only sets where the step starts
+  #     from: a command written while the ULPI clock is in reset is not run (the C waits for the PHY after its
+  #     reset, and gives up on an access after a time); one written while it is stopped runs when it is back;
   #   * a setting (chirp_ctrl, bulk_ctrl; sof_ctrl, a bit): :snapshot, its fields on the wires;
   #   * a status (chirp_stat, sof_stat, the bulk counters, link_dbg, the last RX CMD): packed on the ULPI clock,
   #     :snapshot back to :sys.
@@ -21,14 +23,19 @@ defmodule EHLS.USBHost.Control do
     {n2, n2}
   end
 
-  # a register access of the PHY: started where a command's event is a write ({1, cmd, n}), answered at its end
-  # with {n, rdata}. Outputs, registered: {reg_req, reg_we, reg_addr, reg_wdata, answer}
-  defhls reg_engine({{occurs, {go, cmd, n}}, done, rdata} :: {{u1, {u1, u32, u8}}, u1, u8},
-                    {cur, answer} :: {u8, u32}) :: {{u1, u1, u6, u8, u32}, {u8, u32}} do
-    start = if occurs == 1 and go == 1, do: 1, else: 0
-    cur2 = if start == 1, do: n, else: cur
+  # a register access of the PHY: the newest command {cmd, n} starts when n is new and no access is under way (the
+  # first n after a reset is where it starts from), its fields kept to its end, answered there with {n, rdata}.
+  # Outputs, registered: {reg_req, reg_we, reg_addr, reg_wdata, answer}
+  defhls reg_engine({{cmd, n}, done, rdata} :: {{u32, u8}, u1, u8},
+                    {synced, last, busy, cur, kept, answer} :: {u1, u8, u1, u8, u32, u32}) ::
+           {{u1, u1, u6, u8, u32}, {u1, u8, u1, u8, u32, u32}} do
+    start = if synced == 1 and n != last and busy == 0, do: 1, else: 0
+    last2 = if synced == 0 or start == 1, do: n, else: last
+    idle = if done == 1, do: 0, else: busy
+    busy2 = if start == 1, do: 1, else: idle
+    {cur2, c} = if start == 1, do: {n, cmd}, else: {cur, kept}
     answer2 = if done == 1, do: (cur <<< 24) ||| rdata, else: answer
-    {{start, (cmd >>> 8) &&& 1, cmd &&& 0x3F, (cmd >>> 16) &&& 0xFF, answer2}, {cur2, answer2}}
+    {{start, (c >>> 8) &&& 1, c &&& 0x3F, (c >>> 16) &&& 0xFF, answer2}, {1, last2, busy2, cur2, c, answer2}}
   end
 
   defhls reg_link({req, we, addr, wdata, _answer} :: {u1, u1, u6, u8, u32}) :: {u1, u1, u6, u8},
@@ -43,18 +50,21 @@ defmodule EHLS.USBHost.Control do
   end
 
   # the CPU's transaction (xfer_cmd: kind[1:0], data1[2], endp[7:4], addr[14:8], len[25:16]; xfer_split, written
-  # before it), kept from its start; answered at the arbiter's cpu_done with {n, rx_len, flags, pid}. Outputs,
-  # registered: {cpu_start, kind, addr, endp, data1, len, split, answer}
-  defhls xfer_engine({{occurs, {go, cmd, split, n}}, done, pid, flags, rx_len} ::
-                       {{u1, {u1, u32, u23, u8}}, u1, u8, u6, u10},
-                     {cur, kept, kept_split, answer} :: {u8, u32, u23, u32}) ::
-           {{u1, u2, u7, u4, u1, u10, u23, u32}, {u8, u32, u23, u32}} do
-    start = if occurs == 1 and go == 1, do: 1, else: 0
+  # before it): the newest {cmd, split, n} starts as a register access does, kept from its start; answered at the
+  # arbiter's cpu_done with {n, rx_len, flags, pid}. Outputs, registered: {cpu_start, kind, addr, endp, data1, len,
+  # split, answer}
+  defhls xfer_engine({{cmd, split, n}, done, pid, flags, rx_len} :: {{u32, u23, u8}, u1, u8, u6, u10},
+                     {synced, last, busy, cur, kept, kept_split, answer} :: {u1, u8, u1, u8, u32, u23, u32}) ::
+           {{u1, u2, u7, u4, u1, u10, u23, u32}, {u1, u8, u1, u8, u32, u23, u32}} do
+    start = if synced == 1 and n != last and busy == 0, do: 1, else: 0
+    last2 = if synced == 0 or start == 1, do: n, else: last
+    idle = if done == 1, do: 0, else: busy
+    busy2 = if start == 1, do: 1, else: idle
     {cur2, c, s} = if start == 1, do: {n, cmd, split}, else: {cur, kept, kept_split}
     answer2 = if done == 1, do: (cur <<< 24) ||| (rx_len <<< 14) ||| (flags <<< 8) ||| pid, else: answer
 
     {{start, c &&& 3, (c >>> 8) &&& 0x7F, (c >>> 4) &&& 0xF, (c >>> 2) &&& 1, (c >>> 16) &&& 0x3FF, s, answer2},
-     {cur2, c, s, answer2}}
+     {1, last2, busy2, cur2, c, s, answer2}}
   end
 
   defhls xfer_cmd({start, kind, addr, endp, data1, len, split, _answer} ::
@@ -71,9 +81,11 @@ defmodule EHLS.USBHost.Control do
     done ||| ((answer &&& 0xFF) <<< 8) ||| (((answer >>> 8) &&& 0x3F) <<< 16) ||| (((answer >>> 14) &&& 0x3FF) <<< 22)
   end
 
-  # the SOF generator's frame number: loaded where sof_frame was written
-  defhls frame_load({occurs, {go, frame}} :: {u1, {u1, u11}}) :: {u1, u11} do
-    {if(occurs == 1 and go == 1, do: 1, else: 0), frame}
+  # the SOF generator's frame number: loaded once for each new {frame, n} (the first n after a reset is where it
+  # starts from)
+  defhls frame_engine({frame, n} :: {u11, u8}, {synced, last} :: {u1, u8}) :: {{u1, u11}, {u1, u8}} do
+    load = if synced == 1 and n != last, do: 1, else: 0
+    {{load, frame}, {1, n}}
   end
 
   # chirp_ctrl: arm[0], min_pairs[6:4], seg_len[31:16]
@@ -103,14 +115,10 @@ defmodule EHLS.USBHost.Control do
     issued = input(:reg_go) |> to_clocked(:sys) |> transform(0, &issue/2, output: :comb)
 
     access =
-      {{input(:reg_go), input(:reg_cmd), issued}
-       |> to_clocked(:sys)
-       |> to_event(on: :change)
-       |> cdc(:ulpi, mode: :fifo, buffer: 4, overflow: :drop)
-       |> to_clocked(:ulpi, initial: 0),
+      {{input(:reg_cmd), issued} |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot),
        input(:reg_done, clock: :ulpi), input(:reg_rdata, clock: :ulpi)}
       |> to_clocked(:ulpi)
-      |> transform({0, 0}, &reg_engine/2)
+      |> transform({0, 0, 0, 0, 0, 0}, &reg_engine/2)
 
     access |> reg_link() |> output([:reg_req, :reg_we, :reg_addr, :reg_wdata])
 
@@ -128,15 +136,11 @@ defmodule EHLS.USBHost.Control do
     issued = input(:xfer_go) |> to_clocked(:sys) |> transform(0, &issue/2, output: :comb)
 
     xfer =
-      {{input(:xfer_go), input(:xfer_cmd), input(:xfer_split), issued}
-       |> to_clocked(:sys)
-       |> to_event(on: :change)
-       |> cdc(:ulpi, mode: :fifo, buffer: 4, overflow: :drop)
-       |> to_clocked(:ulpi, initial: 0),
+      {{input(:xfer_cmd), input(:xfer_split), issued} |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot),
        input(:cpu_done, clock: :ulpi), input(:x_pid, clock: :ulpi), input(:x_flags, clock: :ulpi),
        input(:x_rx_len, clock: :ulpi)}
       |> to_clocked(:ulpi)
-      |> transform({0, 0, 0, 0}, &xfer_engine/2)
+      |> transform({0, 0, 0, 0, 0, 0, 0}, &xfer_engine/2)
 
     xfer |> xfer_cmd() |> output([:cpu_start, :cpu_kind, :cpu_addr, :cpu_endp, :cpu_data1, :cpu_len, :cpu_split])
 
@@ -150,12 +154,12 @@ defmodule EHLS.USBHost.Control do
   definstance settings, on: :fpga do
     clock_domain(:ulpi, clock: :ulpi_clk, reset: :ctrl)
 
-    {input(:sof_go), input(:sof_frame)}
+    loads = input(:sof_go) |> to_clocked(:sys) |> transform(0, &issue/2, output: :comb)
+
+    {input(:sof_frame), loads}
     |> to_clocked(:sys)
-    |> to_event(on: :change)
-    |> cdc(:ulpi, mode: :fifo, buffer: 4, overflow: :drop)
-    |> to_clocked(:ulpi, initial: 0)
-    |> frame_load()
+    |> cdc(:ulpi, mode: :snapshot)
+    |> transform({0, 0}, &frame_engine/2)
     |> output([:frame_load, :frame_init])
 
     input(:sof_ctrl) |> to_clocked(:sys) |> cdc(:ulpi, mode: :bit) |> output(:sof_en)
@@ -173,10 +177,21 @@ defmodule EHLS.USBHost.Control do
     {n2, n2}
   end
 
-  # the ULPI clock's frequency in Hz: at each second's tick, the cycles counted since the last one
-  defhls frequency({{tick, _second}, cycles} :: {{u1, u32}, u32}, {last, hz} :: {u32, u32}) :: {u32, {u32, u32}} do
-    {last2, hz2} = if tick == 1, do: {cycles, (cycles - last) &&& 0xFFFFFFFF}, else: {last, hz}
-    {hz2, {last2, hz2}}
+  # the ULPI clock's frequency in Hz: at each second's tick, the cycles counted since the last one. The count's
+  # snapshots stop while the PHY is in reset (ctrl), so the two ticks after one, and after the SoC's reset, only take
+  # the count as where the next second starts (settle), the last frequency kept meanwhile
+  defhls frequency({{tick, _second}, cycles, ctrl} :: {{u1, u32}, u32, u1}, {last, hz, settle} :: {u32, u32, u2}) ::
+           {u32, {u32, u32, u2}} do
+    settle1 = if ctrl == 1, do: 2, else: settle
+
+    {last2, hz2, settle2} =
+      if tick == 1 do
+        if settle1 == 0, do: {cycles, (cycles - last) &&& 0xFFFFFFFF, 0}, else: {cycles, hz, settle1 - 1}
+      else
+        {last, hz, settle1}
+      end
+
+    {hz2, {last2, hz2, settle2}}
   end
 
   # ulpi_freq_value: proves the PHY's CLKOUT reaches the pin (0 while it does not)
@@ -186,8 +201,9 @@ defmodule EHLS.USBHost.Control do
     cycles =
       (1 :: u1) |> to_clocked(:ulpi) |> transform(0, &ulpi_cycles/2, reset: false) |> cdc(:sys, mode: :snapshot)
 
-    {ticks(1) |> to_clocked(:sys, type: :u32, initial: 0), cycles}
-    |> transform({0, 0}, &frequency/2, initial: 0)
+    {ticks(1) |> to_clocked(:sys, type: :u32, initial: 0), cycles, input(:ctrl)}
+    |> to_clocked(:sys)
+    |> transform({0, 0, 2}, &frequency/2, initial: 0)
     |> output(:ulpi_freq_value)
   end
 
