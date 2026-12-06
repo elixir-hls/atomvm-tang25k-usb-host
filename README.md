@@ -41,10 +41,11 @@ handshake and SOF, the bulk IN engine (`usbh.h`), transactions and control trans
 retries (`usb_xfer.h`), enumeration with split transactions for full-speed devices behind a
 hub (`usb_enum.h`).
 
-The hardware (gateware/usbh.py, gateware/rtl/usb/): the ULPI link layer, SOF, the HS
-chirp, transactions, the bulk IN engine (two 512-byte banks, NAK pacing), the transaction
-arbiter. The link gives a packet up when the PHY does not take its TXCMD (255 clocks without
-NXT) instead of hanging.
+The hardware is written in elixir-hls (lib/hls_usb_host.ex, lib/usb_host/): the ULPI link layer,
+SOF, the HS chirp, transactions, the bulk IN engine (two 512-byte banks, NAK pacing), the
+transaction arbiter, the packet buffers, and the CPU's registers across to the PHY's clock. The
+link gives a packet up when the PHY does not take its TXCMD (255 clocks without NXT) instead of
+hanging.
 
 ## Pins
 
@@ -64,32 +65,29 @@ Other pins: `use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0", ...]}]`. The 
 be left unconnected (USB3300 modules pull it down); a RESET wire picking up a neighbouring
 signal knocks the PHY out.
 
-## The ULPI link in elixir-hls
+## The host in elixir-hls
 
-The link to the USB3300 is also written in elixir-hls: gateware/ehls/ulpi_link.ex, a `definstance`
-on the PHY's 60 MHz clock (`clock_domain`) with one clocked `transform` whose state is the link's
-registers. Its output is combinational (`output: :comb`), so `data_oe` and `tx_ack` follow the raw
-DIR / NXT in the same cycle, and `data_o` / `stp` come out of their registers as IOB outputs.
-`ulpi_link: "ehls"` builds the host with it:
+`EHLS.USBHost` is a package written in elixir-hls: its circuits (`EHLS.USBHost.Host`, the blocks
+on wires on the PHY's 60 MHz clock; `EHLS.USBHost.Control`, the CPU's registers `usbh_*` and the
+crossings between the two clocks) are compiled with the application, like its own. Each block is
+one `definstance` with one clocked `transform` whose state is the block's registers; the steps are
+in lib/usb_host/, one module per block.
 
-```elixir
-use EHLS, blocks: [{EHLS.USBHost, ulpi_link: "ehls"}]
-```
-
-The package carries the generated Verilog (gateware/rtl/usb/ulpi_link_ehls.v, the ports of
-ulpi_link.v), so an application needs only its own elixir-hls. After a change to ulpi_link.ex:
+Two simulations check it (iverilog 12):
 
 ```sh
-ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh gateware/ehls/gen_ehls.sh ulpi_link
 sh test/sim/run.sh
+ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
 ```
 
-`test/sim/run.sh` runs both links side by side on random bus traffic, with resets in between, and
-compares every output in every cycle. Both keep their pad registers sampling through reset
-(`reg(:ulpi, reset: false)`). What differs is what a reset clears besides: the elixir-hls link clears
-all its other registers, while the hand-written one keeps some through it (the last RX CMD and read
-value, the debug counters); the comparison takes those where they are meant (`rx_data` with
-`rx_valid`, the read value when a read is done, `rxcmd` once a new RX CMD came).
+`test/sim/run.sh` runs each block's step next to the hand-written Verilog it replaces
+(gateware/rtl/usb/, the comparisons in gateware/ehls/, their Verilog from
+`gateware/ehls/gen_ehls.sh`) on random traffic, with resets in between, and compares every output
+in every cycle. `test/bench/run.sh` builds the whole host twice as a SoC without a CPU, the
+package and the hand-written host of gateware/usbh.py, and drives both as the C does (the PHY's
+registers, bus reset with the HS handshake, SOF, a control transfer, NAK, PING, OUT, the bulk IN
+engine) on a USB3300 model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU
+reads and what the device sees must be as in test/bench/expected.log.
 
 ## The soft PHY (no PHY chip)
 

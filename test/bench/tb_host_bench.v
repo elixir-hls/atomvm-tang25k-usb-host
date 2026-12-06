@@ -1,0 +1,213 @@
+// The whole host, as the C drives it, on ulpi_phy_model.v: top.v from gen_bench.py (`define PKG for the package
+// EHLS.USBHost, else gateware/usbh.py's host), its CSRs from csr.vh. The CPU's steps are those of src/usb/
+// (ulpi_access, bus_reset_once with shorter waits, usb_xact_raw, usbh_bulk_in_start / stop); what they read, and
+// what the device saw on the bus, go to the log (+log=<file>) without times: run.sh compares the two hosts' logs.
+`timescale 1ns / 1ps
+`include "csr.vh"
+
+module tb_host_bench;
+    reg sys_clk = 1'b0;
+    always #10 sys_clk = ~sys_clk;              // 50 MHz
+    reg osc = 1'b0;
+    always #8.333 osc = ~osc;                   // 60 MHz, the PHY's
+    reg sys_rst = 1'b1;
+
+    reg  [29:0] wb_adr = 30'd0;
+    reg  [31:0] wb_dat_w = 32'd0;
+    wire [31:0] wb_dat_r;
+    reg  [3:0]  wb_sel = 4'd0;
+    reg         wb_cyc = 1'b0, wb_stb = 1'b0, wb_we = 1'b0;
+    wire        wb_ack;
+
+    wire [7:0] data;
+    wire       dir, nxt, stp, phy_rst, ulpi_clk;
+    reg [31:0] log;
+
+`ifdef PKG
+    top dut (.sys_clk(sys_clk), .sys_rst(sys_rst),
+             .usbh_ulpi_clk(ulpi_clk), .usbh_data(data), .usbh_dir(dir), .usbh_nxt(nxt), .usbh_stp(stp),
+             .usbh_rst(phy_rst),
+             .wb_adr(wb_adr), .wb_dat_w(wb_dat_w), .wb_dat_r(wb_dat_r), .wb_sel(wb_sel), .wb_cyc(wb_cyc),
+             .wb_stb(wb_stb), .wb_ack(wb_ack), .wb_we(wb_we));
+`else
+    top dut (.sys_clk(sys_clk), .sys_rst(sys_rst),
+             .ulpi_clk(ulpi_clk), .ulpi_data(data), .ulpi_dir(dir), .ulpi_nxt(nxt), .ulpi_stp(stp),
+             .ulpi_rst(phy_rst),
+             .wb_adr(wb_adr), .wb_dat_w(wb_dat_w), .wb_dat_r(wb_dat_r), .wb_sel(wb_sel), .wb_cyc(wb_cyc),
+             .wb_stb(wb_stb), .wb_ack(wb_ack), .wb_we(wb_we));
+`endif
+
+    ulpi_phy_model #(.DEV_ADDR(0), .BULK_PACKETS(6)) phy (
+        .clk_free(osc), .reset(phy_rst), .clk(ulpi_clk), .data(data), .dir(dir), .nxt(nxt), .stp(stp), .log(log));
+
+    // ---- the CPU's bus ----
+    task wb_write(input [31:0] a, input [31:0] d);
+        begin
+            @(posedge sys_clk);
+            wb_adr <= a[31:2]; wb_dat_w <= d; wb_sel <= 4'hf; wb_we <= 1'b1; wb_cyc <= 1'b1; wb_stb <= 1'b1;
+            @(posedge sys_clk);
+            while (!wb_ack) @(posedge sys_clk);
+            wb_cyc <= 1'b0; wb_stb <= 1'b0; wb_we <= 1'b0;
+        end
+    endtask
+
+    task wb_read(input [31:0] a, output [31:0] d);
+        begin
+            @(posedge sys_clk);
+            wb_adr <= a[31:2]; wb_sel <= 4'hf; wb_we <= 1'b0; wb_cyc <= 1'b1; wb_stb <= 1'b1;
+            @(posedge sys_clk);
+            while (!wb_ack) @(posedge sys_clk);
+            d = wb_dat_r;
+            wb_cyc <= 1'b0; wb_stb <= 1'b0;
+        end
+    endtask
+
+    task wait_sys(input integer n);
+        integer k;
+        for (k = 0; k < n; k = k + 1) @(posedge sys_clk);
+    endtask
+
+    // ---- src/usb/ulpi.c ----
+    task ulpi_access(input [5:0] a, input we, input [7:0] wdata, output [7:0] rdata);
+        reg [31:0] st;
+        integer t;
+        begin
+            wb_write(`CSR_REG_CMD, a | (we << 8) | (wdata << 16));
+            st = 0;
+            for (t = 0; t < 2000 && !st[8]; t = t + 1) wb_read(`CSR_REG_STAT, st);
+            if (!st[8]) $fdisplay(log, "ulpi %h timeout", a);
+            rdata = st[7:0];
+            if (!we) $fdisplay(log, "cpu ulpi read %h = %h", a, rdata);
+        end
+    endtask
+
+    task ulpi_write(input [5:0] a, input [7:0] v);
+        reg [7:0] dummy;
+        ulpi_access(a, 1'b1, v, dummy);
+    endtask
+
+    task ulpi_read(input [5:0] a);
+        reg [7:0] v;
+        ulpi_access(a, 1'b0, 8'd0, v);
+    endtask
+
+    // ---- src/usb/usb_xfer.c ----
+    task xact(input [1:0] kind, input [6:0] addr, input [3:0] endp, input data1, input [9:0] len);
+        reg [31:0] st, w;
+        integer t, k;
+        begin
+            wb_write(`CSR_XFER_SPLIT, 32'd0);
+            wb_write(`CSR_XFER_CMD, kind | (data1 << 2) | (endp << 4) | (addr << 8) | (len << 16));
+            st = 0;
+            for (t = 0; t < 5000 && !st[0]; t = t + 1) wb_read(`CSR_XFER_STAT, st);
+            if (!st[0]) $fdisplay(log, "cpu xact timeout");
+            else begin
+                $fwrite(log, "cpu xact kind %0d endp %0d: pid %h flags %h len %0d", kind, endp, st[15:8], st[21:16],
+                        st[31:22]);
+                if (kind == 2 && st[31:22] != 0) begin
+                    $fwrite(log, " data");
+                    for (k = 0; k < st[31:22] && k < 64; k = k + 4) begin
+                        wb_read(`USBH_BUF + 32'h800 + k, w);
+                        $fwrite(log, " %h", w);
+                    end
+                end
+                $fdisplay(log, "");
+            end
+        end
+    endtask
+
+    reg [31:0] v;
+    integer t;
+
+    // progress on stdout, the log flushed, and a limit (20 ms of simulated time)
+    always #1000000 begin
+        $display("%0t us", $time / 1000);
+        $fflush(log);
+    end
+    initial begin
+        #20000000;
+        $fdisplay(log, "watchdog");
+        $fclose(log);
+        $finish;
+    end
+
+    reg [8*256-1:0] logname;
+    initial begin
+        if (!$value$plusargs("log=%s", logname)) logname = "bench.log";
+        log = $fopen(logname, "w");
+
+        wait_sys(20);
+        sys_rst = 1'b0;
+        wait_sys(100);
+
+        // the PHY's reset (nif_phy_reset: 10 ms after the release here 40 us)
+        wb_write(`CSR_CTRL, 1);
+        wait_sys(200);
+        wb_write(`CSR_CTRL, 0);
+        wait_sys(2000);
+        ulpi_read(6'h00); ulpi_read(6'h01); ulpi_read(6'h02); ulpi_read(6'h03);
+
+        // ---- src/usb/usbh.c bus_reset_once ----
+        wb_write(`CSR_SOF_CTRL, 0);
+        wb_write(`CSR_CHIRP_CTRL, (3 << 4) | (300 << 16));
+        ulpi_write(6'h04, 8'h45);
+        ulpi_write(6'h0a, 8'h26);
+        ulpi_read(6'h0a);
+        wait_sys(500);
+        ulpi_read(6'h15);
+        // bus reset with the HS handshake: the device's K (2000 clocks), the host's K-J pairs of 300 clocks
+        wb_write(`CSR_CHIRP_CTRL, 1 | (3 << 4) | (300 << 16));
+        ulpi_write(6'h04, 8'h50);
+        wait_sys(6000);
+        wb_write(`CSR_CHIRP_CTRL, (3 << 4) | (300 << 16));
+        wait_sys(1500);
+        ulpi_write(6'h04, 8'h40);
+        wb_write(`CSR_SOF_FRAME, 0);
+        wait_sys(100);
+        wb_write(`CSR_SOF_CTRL, 1);
+        // three microframes of SOF
+        wait_sys(19000);
+        wb_read(`CSR_CHIRP_STAT, v);
+        $fdisplay(log, "cpu chirp fires %0d k_seen %0d aborted %0d busy %0d", v[7:0], v[8], v[9], v[10]);
+        ulpi_read(6'h04);
+        wb_read(`CSR_SOF_STAT, v);
+        $fdisplay(log, "cpu sof running %0d", v[31:16] >= 2);
+
+        // ---- a control transfer: GET_DESCRIPTOR (device), its data, the status ----
+        wb_write(`USBH_BUF + 0, 32'h01000680);
+        wb_write(`USBH_BUF + 4, 32'h00120000);
+        xact(2'd0, 7'd0, 4'd0, 1'b0, 10'd8);
+        xact(2'd2, 7'd0, 4'd0, 1'b1, 10'd64);
+        xact(2'd1, 7'd0, 4'd0, 1'b1, 10'd0);
+        // NAK, then data
+        xact(2'd2, 7'd0, 4'd2, 1'b0, 10'd64);
+        xact(2'd2, 7'd0, 4'd2, 1'b0, 10'd64);
+        // PING, and an OUT of 5 bytes
+        xact(2'd3, 7'd0, 4'd1, 1'b0, 10'd0);
+        wb_write(`USBH_BUF + 0, 32'h44332211);
+        wb_write(`USBH_BUF + 4, 32'h00000055);
+        xact(2'd1, 7'd0, 4'd3, 1'b0, 10'd5);
+
+        // ---- the bulk IN engine (usbh_bulk_in_start / stop): six packets, then NAKs ----
+        wb_write(`CSR_BULK_CTRL, (1 << 4) | (0 << 8) | (200 << 16));
+        wb_write(`CSR_BULK_CTRL, 1 | (1 << 4) | (0 << 8) | (200 << 16));
+        v = 0;
+        for (t = 0; t < 4000 && v < 6; t = t + 1) begin
+            wait_sys(100);
+            wb_read(`CSR_BULK_PKTS, v);
+        end
+        wait_sys(2000);
+        wb_write(`CSR_BULK_CTRL, (1 << 4) | (0 << 8) | (200 << 16));
+        wait_sys(2000);
+        wb_read(`CSR_BULK_PKTS, v);
+        $fdisplay(log, "cpu bulk packets %0d", v);
+        wb_read(`CSR_BULK_ERR, v);
+        $fdisplay(log, "cpu bulk errors %0d dups %0d", v[15:0], v[31:16]);
+        wb_read(`CSR_BULK_NAKS, v);
+        $fdisplay(log, "cpu bulk naks some %0d", v != 0);
+
+        $fdisplay(log, "end");
+        $fclose(log);
+        $finish;
+    end
+endmodule
