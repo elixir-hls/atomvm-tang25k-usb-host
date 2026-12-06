@@ -13,8 +13,9 @@
 #include "usbh_csr.h"
 #include "usb_xfer.h"
 
-#define BUF_TX ((volatile uint32_t *)(MEM_USBH_BUF_BASE + 0x000))
-#define BUF_RX ((volatile uint32_t *)(MEM_USBH_BUF_BASE + 0x800))
+/* the packet buffers: the package's window usbh_mem (EHLS.USBHost), TX at 0, RX at 0x800 */
+#define BUF_TX ((volatile uint32_t *)(MEM_USBH_MEM_BASE + 0x000))
+#define BUF_RX ((volatile uint32_t *)(MEM_USBH_MEM_BASE + 0x800))
 #define EP0_MPS_DEFAULT 64
 #define SPLIT_TRIES    3000   /* complete-split NYETs before giving up (~100 ms) */
 

@@ -4,6 +4,9 @@
 #   tb_host_utmi.sv: utmi_host_link on UsbPhy against UsbDevice on UsbPhy, attach to GET_DESCRIPTOR
 #   tb_ulpi_link_compare.v: ulpi_link.v and ulpi_link_ehls.v (from gateware/ehls/ulpi_link.ex) on the same
 #                     random bus traffic, every output in every cycle (about a minute)
+#   tb_usb_<block>_compare.v: usb_<block>.v and usb_<block>_ehls.v (from gateware/ehls/usb_<block>.ex), the
+#                     same way, for sof, tx_mux, hs_chirp, xact_arb, xact, bulk_in and bufs (bufs on two
+#                     clocks, the CPU side as usb_bufs.v has it) (about a minute)
 # iverilog 12 coerces `input var logic` ports driven by another module to inout (two drivers) and does not
 # take `case ... inside`, so the SystemVerilog sources are compiled from a temporary copy without them.
 set -e
@@ -23,6 +26,11 @@ iverilog -g2012 -o $T/host.vvp -s tb_host_utmi tb_host_utmi.sv $T/usb_pkg.sv $T/
 vvp -n $T/host.vvp > $T/host.out; grep -v finish $T/host.out
 iverilog -g2012 -o $T/cmp.vvp tb_ulpi_link_compare.v $R/usb/ulpi_link.v $R/usb/ulpi_link_ehls.v
 vvp -n $T/cmp.vvp > $T/cmp.out; grep -v finish $T/cmp.out
+for b in sof tx_mux hs_chirp xact_arb xact bulk_in bufs; do
+  iverilog -g2012 -o $T/$b.vvp tb_usb_${b}_compare.v $R/usb/usb_$b.v $R/usb/usb_${b}_ehls.v
+  vvp -n $T/$b.vvp > $T/$b.out; grep -v finish $T/$b.out
+done
 # the status: all printed PASS as their last word
-tail -n 2 $T/regs.out | grep -q '^PASS' && tail -n 2 $T/host.out | grep -q '^PASS' \
-  && tail -n 2 $T/cmp.out | grep -q '^PASS' || { echo "FAILED"; exit 1; }
+for o in regs host cmp sof tx_mux hs_chirp xact_arb xact bulk_in bufs; do
+  tail -n 2 $T/$o.out | grep -q '^PASS' || { echo "FAILED ($o)"; exit 1; }
+done

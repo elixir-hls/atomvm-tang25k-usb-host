@@ -1,0 +1,61 @@
+reg read 00 24
+cpu ulpi read 00 = 24
+reg read 01 04
+cpu ulpi read 01 = 04
+reg read 02 07
+cpu ulpi read 02 = 07
+reg read 03 00
+cpu ulpi read 03 = 00
+reg write 04 45
+reg write 0a 26
+reg read 0a 26
+cpu ulpi read 0a = 26
+reg read 15 01
+cpu ulpi read 15 = 01
+reg write 04 50
+reg write 04 40
+cpu chirp fires 1 k_seen 1 aborted 0 busy 0
+reg read 04 40
+cpu ulpi read 04 = 40
+cpu sof running 1
+token d addr 0 endp 0
+data0 len 10: 80 06 00 01 00 00 12 00 e0 f4
+cpu xact kind 0 endp 0: pid d2 flags 00 len 0
+token 9 addr 0 endp 0
+host ack endp 0
+cpu xact kind 2 endp 0: pid 4b flags 00 len 18 data 15141312 19181716 1d1c1b1a 21201f1e fcb32322
+token 1 addr 0 endp 0
+data1 len 2: 00 00
+cpu xact kind 1 endp 0: pid d2 flags 00 len 0
+token 9 addr 0 endp 2
+cpu xact kind 2 endp 2: pid 5a flags 00 len 0
+token 9 addr 0 endp 2
+host ack endp 2
+cpu xact kind 2 endp 2: pid c3 flags 00 len 4 data a3a2a1a0
+token 4 addr 0 endp 1
+cpu xact kind 3 endp 1: pid d2 flags 00 len 0
+token 1 addr 0 endp 3
+data0 len 7: 11 22 33 44 55 2e b4
+cpu xact kind 1 endp 3: pid d2 flags 00 len 0
+token 9 addr 0 endp 1
+host ack endp 1
+token 9 addr 0 endp 1
+host ack endp 1
+token 9 addr 0 endp 1
+host ack endp 1
+token 9 addr 0 endp 1
+token 9 addr 0 endp 1
+host ack endp 1
+token 9 addr 0 endp 1
+host ack endp 1
+token 9 addr 0 endp 1
+host ack endp 1
+cpu bulk packets 6
+cpu bulk errors 0 dups 0
+cpu bulk naks some 1
+cpu ulpi freq 60 MHz 1
+cpu ulpi newest of two reads while stopped: done 1 data 04
+cpu ulpi after it: done 1 data 04
+reg read 02 07
+cpu ulpi read written in the reset: done 1 data 07
+end

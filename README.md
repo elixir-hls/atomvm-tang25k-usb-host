@@ -1,6 +1,6 @@
 # atomvm-tang25k-usb-host
 
-A USB 2.0 high-speed host on a USB3300 ULPI PHY, or on a soft PHY with no PHY chip, for
+A USB 2.0 high-speed host on a USB3300 ULPI PHY, for
 [atomvm-tang25k-hls](https://github.com/elixir-hls/atomvm-tang25k-hls) (with [elixir-hls](https://github.com/elixir-hls/elixir-hls)): a block
 package (`EHLS.Blocks`) whose bulk IN engine feeds a pipeline directly, so a device's data
 stream never passes through the CPU.
@@ -22,7 +22,9 @@ end
 | | Kind | |
 |---|---|---|
 | `usb_bulk_in()` | source | The payload of a continuous bulk IN, one byte per word; the device driver sets up the device and the engine (endpoint, address, data toggle) |
-| `:usb_host` | peripheral | The host alone, for the CPU's control / bulk transfers |
+
+The host is built whenever the package is in `blocks:`, also with no pipeline using `usb_bulk_in()`
+(the CPU's control transfers alone).
 
 Supported for now: what the FM radio ([atomvm-fm-radio](https://github.com/elixir-hls/atomvm-fm-radio))
 needs. In a pipeline that is bulk IN (`usb_bulk_in()`) only: there are no blocks for bulk
@@ -41,10 +43,11 @@ handshake and SOF, the bulk IN engine (`usbh.h`), transactions and control trans
 retries (`usb_xfer.h`), enumeration with split transactions for full-speed devices behind a
 hub (`usb_enum.h`).
 
-The hardware (gateware/usbh.py, gateware/rtl/usb/): the ULPI link layer, SOF, the HS
-chirp, transactions, the bulk IN engine (two 512-byte banks, NAK pacing), the transaction
-arbiter. The link gives a packet up when the PHY does not take its TXCMD (255 clocks without
-NXT) instead of hanging.
+The hardware is written in elixir-hls (lib/hls_usb_host.ex and the modules beside it in lib/): the ULPI link layer,
+SOF, the HS chirp, transactions, the bulk IN engine (two 512-byte banks, NAK pacing), the
+transaction arbiter, the packet buffers, and the CPU's registers across to the PHY's clock. The
+link gives a packet up when the PHY does not take its TXCMD (255 clocks without NXT) instead of
+hanging.
 
 ## Pins
 
@@ -64,75 +67,51 @@ Other pins: `use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0", ...]}]`. The 
 be left unconnected (USB3300 modules pull it down); a RESET wire picking up a neighbouring
 signal knocks the PHY out.
 
-## The ULPI link in elixir-hls
-
-The link to the USB3300 is also written in elixir-hls: gateware/ehls/ulpi_link.ex, a `definstance`
-on the PHY's 60 MHz clock (`clock_domain`) with one clocked `transform` whose state is the link's
-registers. Its output is combinational (`output: :comb`), so `data_oe` and `tx_ack` follow the raw
-DIR / NXT in the same cycle, and `data_o` / `stp` come out of their registers as IOB outputs.
-`ulpi_link: "ehls"` builds the host with it:
+These pins take J5-9 (E11, `j5:1`) and J5-5 (L5, `j5:3`), which
+[atomvm-tang25k-i2s](https://github.com/elixir-hls/atomvm-tang25k-i2s) uses by default; pins used
+twice stop the build. With I2S on the free pins of J5, as the FM radio runs on the board:
 
 ```elixir
-use EHLS, blocks: [{EHLS.USBHost, ulpi_link: "ehls"}]
+use EHLS, blocks: [EHLS.USBHost, {EHLS.I2S, pins: [lrclk: "j5:2", bclk: "j5:6", dout: "j5:7"]}]
 ```
 
-The package carries the generated Verilog (gateware/rtl/usb/ulpi_link_ehls.v, the ports of
-ulpi_link.v), so an application needs only its own elixir-hls. After a change to ulpi_link.ex:
+## The host in elixir-hls
+
+`EHLS.USBHost` is a package written in elixir-hls: its circuits are compiled with the
+application, like its own. Each block is a module of lib/ with its step, a clocked
+`transform` whose state is the block's registers, and one `definstance` placing it on the
+package's wires on the PHY's 60 MHz clock; `EHLS.USBHost.Control` has the CPU's registers
+`usbh_*` and the crossings between the two clocks.
+
+Two simulations check it (iverilog 12):
 
 ```sh
-ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh gateware/ehls/gen_ulpi_link.sh
 sh test/sim/run.sh
+ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
 ```
 
-`test/sim/run.sh` runs both links side by side on random bus traffic, with resets in between, and
-compares every output in every cycle. Both keep their pad registers sampling through reset
-(`reg(:ulpi, reset: false)`). What differs is what a reset clears besides: the elixir-hls link clears
-all its other registers, while the hand-written one keeps some through it (the last RX CMD and read
-value, the debug counters); the comparison takes those where they are meant (`rx_data` with
-`rx_valid`, the read value when a read is done, `rxcmd` once a new RX CMD came).
+`test/sim/run.sh` runs each block's step next to the hand-written Verilog it replaces
+(gateware/rtl/usb/, the comparisons in gateware/ehls/, their Verilog from
+`gateware/ehls/gen_ehls.sh`) on random traffic, with resets in between, and compares their outputs
+in every cycle; where the two leave a value undefined (data while it is not valid, the link's debug
+counters and last RX CMD from a reset until both have a new one) the testbench skips it, as its comments
+say. `test/bench/run.sh` builds the whole host twice as a SoC without a CPU, the
+package and the hand-written host of gateware/usbh.py, and drives both as the C does (the PHY's
+registers, bus reset with the HS handshake, SOF, a control transfer, NAK, PING, OUT, the bulk IN
+engine, the ULPI clock's frequency, register commands written while CLKOUT is stopped) on a USB3300
+model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU reads and what the device
+sees must be as in test/bench/expected.log.
 
-## The soft PHY (no PHY chip)
+The CPU writes the packet buffers in whole 32-bit words, as src/usb/ does: a write with only some
+byte enables set writes the whole word (elixir-hls memories), where gateware/usbh.py kept the other
+bytes. `EHLS.Memory`'s `put_elem` reads the word and writes it back with one element changed.
 
-`{EHLS.USBHost, phy: "soft"}` runs the host on a USB 2.0 HS PHY inside the FPGA: Dock J4, a few
-resistors and two LVDS input pairs used as comparators, 4x oversampling at 960 MHz
-(gateware/softphy.py, gateware/rtl/softphy/, after [ciniml/fpga_samples](https://github.com/ciniml/fpga_samples)'
-`UsbPhy`). The link is `utmi_host_link.v` on the PHY's UTMI; it answers the ULPI register accesses
-of src/ as a USB3300 does (ID 0424:0004), so the C library and the blocks are the same.
+## The soft PHY
 
-```elixir
-use EHLS, blocks: [{EHLS.USBHost, phy: "soft"}]
-```
-
-The PMOD board's pins (FPGA balls; each pair a differential pair of the FPGA, in 3.3 V banks).
-Default J4; the same board fits J6 at the same positions, with `pins:`:
-
-| PMOD | J4 (default) | J6 | Signal | I/O | On the board |
-|---|---|---|---|---|---|
-| 1 / 7 | G11 / G10 | F5 / G5 | `dx_p` / `dx_n`: D+ / D-, transmit and receive | LVCMOS33D | 100R in series |
-| 2 / 8 | D11 / D10 | G7 / G8 | `cmpdp_p` / `cmpdp_n`: D+ / VREF | LVDS25 in | D+ direct, VREF |
-| 4 / 10 | C11 / C10 | H5 / J5 | `cmpdm_p` / `cmpdm_n`: VREF / D- (inverted in the RTL) | LVDS25 in | VREF, D- direct |
-| 3 / 9 | B11 / B10 | H8 / H7 | `term_dp` / `term_dn`: HS termination | LVCMOS33 | 36R to D+ / D- |
-
-```elixir
-# the board on J6
-{EHLS.USBHost, phy: "soft", pins: [dx_p: "F5", dx_n: "G5", cmpdp_p: "G7", cmpdp_n: "G8",
-                                   term_dp: "H8", term_dn: "H7", cmpdm_p: "H5", cmpdm_n: "J5"]}
-```
-
-On the board besides: VREF ≈ 130 mV (1.8k / 75R from 3.3 V, 1 µF + 0.1 µF), 15k pull-downs on
-D+ / D- (the host's), ESD protection with low capacitance, and VBUS 5 V for the device (from the
-Dock's 5 V, with a fuse; a PMOD has only 3.3 V).
-
-The PHY's clocks are `usbphy_pclk` (120 MHz) and `usbphy_clk60` (60 MHz, the host's link clock) in
-the timing report; they are constrained by the package. Their margin moves with the placement
-(the FM radio: +0.6% to +6.7% on usbphy_pclk), so an application usually accepts it in its
-hls.env: `export EHLS_MARGIN_WAIVE='usbphy_pclk,usbphy_clk60'` (they still have to meet the
-constraint). With the PHY on J4 the RPi display keeps J6 (its default) and I2S J5; the
-pins of the blocks are the application's to set, and pins used twice stop the build.
-
-Another PHY with a UTMI: its package makes the host before the blocks use it,
-`hls_usb_host.add_host(soc, utmi, link="utmi")` with a `usbh.UTMI()` record it drives (the clock
-and the signals into the link), and constrains its own clock.
+This version has no soft PHY (`phy: "soft"`, a USB 2.0 HS PHY inside the FPGA with no PHY chip):
+the host's blocks are written in elixir-hls on the ULPI of a USB3300, and the soft PHY's link is
+still to be. Its gateware stays in gateware/softphy.py and gateware/rtl/softphy/ (after
+[ciniml/fpga_samples](https://github.com/ciniml/fpga_samples)' `UsbPhy`), not used by the package.
 
 From usb-rtl-sdr-tang25k and usb-rtl-sdr-tv.
 
