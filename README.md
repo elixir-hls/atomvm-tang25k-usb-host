@@ -105,6 +105,12 @@ against offset 0), the bulk IN engine, the ULPI clock's frequency, register comm
 model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU reads and what the device
 sees must be as in test/bench/expected.log.
 
+The control transfer is a step too, `EHLS.USBHost.Ctrl.ctrl_step` (lib/usb_ctrl.ex): one event at a time (a
+request, a transaction's answer, a microframe), one action back (the next transaction, or the transfer's end), as
+src/usb/usb_xfer.c does it (NAKs for 500 ms, errors, repeated packets, NYET and PING, STALL, split transactions
+behind a hub). `ELIXIR_HLS=../elixir-hls mix test` runs it against a device model written in Elixir
+(test/support/).
+
 The CPU writes the packet buffers in whole 32-bit words, as src/usb/ does: a write with only some
 byte enables set writes the whole word (elixir-hls memories), where gateware/usbh.py kept the other
 bytes. `EHLS.Memory`'s `put_elem` reads the word and writes it back with one element changed.
