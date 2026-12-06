@@ -82,6 +82,18 @@ defmodule DriverTest do
     assert GenServer.call(drv, :enumerate) == {:error, 36}
   end
 
+  test "bad arguments: badarg in the caller, the driver goes on with its routes" do
+    {_fake, drv} =
+      start({:hub, %{1 => %{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg},
+                     2 => %{speed: :full, desc: @speaker_desc, cfg: @speaker_cfg}}})
+
+    :ok = GenServer.call(drv, :bus_reset)
+    {:ok, 2, _} = GenServer.call(drv, :enumerate)
+    assert GenServer.call(drv, {:ctrl_in, 2, <<0x80, 6>>, 18}) == :badarg
+    assert GenServer.call(drv, {:ctrl_in, 2, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 300}) == :badarg
+    assert {:ok, @speaker_desc} == GenServer.call(drv, {:ctrl_in, 3, <<0x80, 6, 0, 1, 0, 0, 18, 0>>, 18})
+  end
+
   test "debug and bulk_in_stats: the tuples :usb_host has always given" do
     {_fake, drv} = start(%{speed: :high, desc: @rtlsdr_desc, cfg: @rtlsdr_cfg})
     :ok = GenServer.call(drv, :bus_reset)

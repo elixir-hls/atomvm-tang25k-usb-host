@@ -69,7 +69,11 @@ defmodule EHLS.USBHost.Driver do
       end
     end
 
-    GenServer.call(__MODULE__, request, :infinity)
+    case GenServer.call(__MODULE__, request, :infinity) do
+      # bad arguments: badarg in the caller, as a NIF raises it (the driver and its routes stay)
+      :badarg -> :erlang.error(:badarg)
+      reply -> reply
+    end
   end
 
   @impl true
@@ -94,8 +98,9 @@ defmodule EHLS.USBHost.Driver do
       when byte_size(setup) == 8 and byte_size(data) <= @ctrl_max do
     reply =
       case ctrl(s, :out, addr, setup, byte_size(data), data) do
-        {:ok, n} when n == byte_size(data) -> :ok
-        {:ok, n} -> {:error, {n, 0, 0}}
+        {:ok, n, _stage, _pid} when n == byte_size(data) -> :ok
+        # fewer bytes taken than sent
+        {:ok, n, stage, pid} -> {:error, {n, stage, pid}}
         error -> error
       end
 
@@ -103,6 +108,8 @@ defmodule EHLS.USBHost.Driver do
   end
 
   def handle_call({:route, addr, route}, _from, s), do: {:reply, :ok, set_route(s, addr, route)}
+
+  def handle_call({op, _, _, _}, _from, s) when op in [:ctrl_in, :ctrl_out], do: {:reply, :badarg, s}
 
   def handle_call({:bulk_in_start, addr, ep, data1_first}, _from, s) do
     cfg = if(data1_first, do: 2, else: 0) ||| (ep &&& 0xF) <<< 4 ||| (addr &&& 0x7F) <<< 8 ||| @bulk_nak_gap <<< 16
@@ -283,12 +290,12 @@ defmodule EHLS.USBHost.Driver do
 
   defp ctrl_in(s, addr, setup, len) do
     case ctrl(s, :in, addr, setup, len, <<>>) do
-      {:ok, n} -> {:ok, s.hw.rx_read(0, min(n, len))}
+      {:ok, n, _stage, _pid} -> {:ok, s.hw.rx_read(0, min(n, len))}
       error -> error
     end
   end
 
-  # {:ok, bytes} or {:error, {errno, stage, pid}}
+  # {:ok, bytes, stage, pid} or {:error, {errno, stage, pid}}
   def ctrl(s, dir, addr, setup, len, data) do
     route = route(s, addr)
     s.hw.tx_write(0, setup <> data)
@@ -301,7 +308,7 @@ defmodule EHLS.USBHost.Driver do
     {status, count, stage, last_pid, _flags, _naks, _errors} = reply
 
     case status do
-      0 -> {:ok, count}
+      0 -> {:ok, count, stage, last_pid}
       1 -> {:error, {@eio, stage, last_pid}}
       2 -> {:error, {@eagain, stage, last_pid}}
       3 -> {:error, {@epipe, stage, last_pid}}
@@ -362,14 +369,14 @@ defmodule EHLS.USBHost.Driver do
 
   defp ctrl_in_raw(s, addr, setup, len) do
     case ctrl(s, :in, addr, setup, len, <<>>) do
-      {:ok, n} -> {:ok, s.hw.rx_read(0, min(n, len))}
+      {:ok, n, _stage, _pid} -> {:ok, s.hw.rx_read(0, min(n, len))}
       {:error, {e, _, _}} -> {:error, e}
     end
   end
 
   defp ctrl_out_raw(s, addr, setup) do
     case ctrl(s, :out, addr, setup, 0, <<>>) do
-      {:ok, _} -> :ok
+      {:ok, _, _, _} -> :ok
       {:error, {e, _, _}} -> {:error, e}
     end
   end
