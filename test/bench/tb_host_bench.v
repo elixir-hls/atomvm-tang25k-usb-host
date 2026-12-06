@@ -23,6 +23,7 @@ module tb_host_bench;
     wire [7:0] data;
     wire       dir, nxt, stp, phy_rst, ulpi_clk;
     reg [31:0] log;
+    reg [31:0] phy_log;                         // the PHY model's log: log, or 0 (nothing) where the hosts may differ
 
 `ifdef PKG
     top dut (.sys_clk(sys_clk), .sys_rst(sys_rst),
@@ -39,7 +40,7 @@ module tb_host_bench;
 `endif
 
     ulpi_phy_model #(.DEV_ADDR(0), .BULK_PACKETS(6)) phy (
-        .clk_free(osc & osc_en), .reset(phy_rst), .clk(ulpi_clk), .data(data), .dir(dir), .nxt(nxt), .stp(stp), .log(log));
+        .clk_free(osc & osc_en), .reset(phy_rst), .clk(ulpi_clk), .data(data), .dir(dir), .nxt(nxt), .stp(stp), .log(phy_log));
 
     // ---- the CPU's bus ----
     task wb_write(input [31:0] a, input [31:0] d);
@@ -136,6 +137,7 @@ module tb_host_bench;
     initial begin
         if (!$value$plusargs("log=%s", logname)) logname = "bench.log";
         log = $fopen(logname, "w");
+        phy_log = log;
 
         wait_sys(20);
         sys_rst = 1'b0;
@@ -214,8 +216,10 @@ module tb_host_bench;
         $fdisplay(log, "cpu ulpi freq 60 MHz %0d", v >= 119990 && v <= 120010);
         if (!(v >= 119990 && v <= 120010)) $display("ulpi_freq_value %0d", v);
 
-        // ---- two register reads written while CLKOUT is stopped (no reset): when it is back the newest one runs,
-        // alone, and the answer is its own (usbh.py's handshake) ----
+        // ---- two register reads written while CLKOUT is stopped (no reset): when it is back the CPU gets the
+        // newest one's answer (usbh.py runs the newest alone; the package may run an older one first, answered with
+        // its own number, so the bus is not logged here) ----
+        phy_log = 0;
         @(negedge osc) osc_en = 1'b0;
         wb_write(`CSR_REG_CMD, 32'h00);
         wait_sys(50);
@@ -228,6 +232,17 @@ module tb_host_bench;
         wait_sys(2000);
         wb_read(`CSR_REG_STAT, v);
         $fdisplay(log, "cpu ulpi after it: done %0d data %h", v[8], v[7:0]);
+        phy_log = log;
+
+        // ---- a register read written while the PHY is in reset: it runs once the reset is released ----
+        wb_write(`CSR_CTRL, 1);
+        wait_sys(200);
+        wb_write(`CSR_REG_CMD, 32'h02);
+        wait_sys(50);
+        wb_write(`CSR_CTRL, 0);
+        v = 0;
+        for (t = 0; t < 2000 && !v[8]; t = t + 1) wb_read(`CSR_REG_STAT, v);
+        $fdisplay(log, "cpu ulpi read written in the reset: done %0d data %h", v[8], v[7:0]);
 
         $fdisplay(log, "end");
         $fclose(log);

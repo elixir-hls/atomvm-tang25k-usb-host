@@ -47,6 +47,8 @@ defmodule EHLS.USBHost do
   @wires %{
     # the link: a register access, the packet to send, what it receives
     reg_req: 1, reg_we: 1, reg_addr: 6, reg_wdata: 8, reg_done: 1, reg_rdata: 8,
+    # the CPU's commands: the answers on the ULPI clock, and the last of each kept in :sys (the ack)
+    reg_answer_u: 25, reg_acked: 24, xfer_answer_u: 41, xfer_acked: 40,
     tx_valid: 1, tx_data: 8, tx_last: 1, tx_ack: 1, tx_done: 1, tx_abort: 1,
     rxcmd: 8, rx_active: 1, rx_valid: 1, rx_data: 8, rx_end: 1, rx_err: 1, link_dbg_u: 16,
     # the transmit sources (chirp, SOF, transactions) and the mux's answers, a bit each
