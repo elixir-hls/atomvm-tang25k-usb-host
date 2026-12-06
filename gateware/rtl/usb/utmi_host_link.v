@@ -2,7 +2,7 @@
 // ports of ulpi_link.v (register access, transmit packet port, RX CMD / receive) on the PHY's UTMI.
 // USBHost(..., link="utmi") instantiates it in place of ulpi_link (gateware/usbh.py).
 //
-// Registers (the ones the host's C library uses, as the USB3300 has them, so src/ runs unchanged):
+// Registers (the ones the host's driver uses, as the USB3300 has them, so the driver runs unchanged):
 // 0x00-0x03 vendor / product ID 0424:0004 (RO), Function Control 0x04 (+1 set, +2 clear), Interface
 // Control 0x07-0x09, OTG Control 0x0A-0x0C, USB Interrupt Status 0x13 (VbusValid, SessValid), Debug 0x15
 // (LineState), Scratch 0x16-0x18. Function Control drives the UTMI XcvrSelect / TermSelect / OpMode and

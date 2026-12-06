@@ -61,7 +61,9 @@ module usb_sof (
     always @(posedge clk) begin
         sof_pulse <= 1'b0;
         en_d <= en;
-        if (rst || !en) begin
+        // en low: no new SOF, but one the link has been offered (pend) or is sending (active) is finished: a
+        // TXCMD on the bus must end with its packet
+        if (rst || (!en && !pend && !active)) begin
             pend <= 1'b0;
             active <= 1'b0;
             idx <= 2'd0;
@@ -76,9 +78,9 @@ module usb_sof (
                 uframe <= 3'd0;
             end
             // microframe timer; the first SOF right after enable
-            if (!en_d || uf_timer == uframe_cyc - 16'd1) begin
+            if (en && (!en_d || uf_timer == uframe_cyc - 16'd1)) begin
                 uf_timer <= 16'd0;
-                if (en_d) begin
+                if (en_d && !frame_load) begin   // a load on this edge wins over the advance
                     uframe <= uframe + 3'd1;
                     if (uframe == 3'd7) frame <= frame + 11'd1;
                 end
@@ -99,7 +101,7 @@ module usb_sof (
                 active <= 1'b0;
                 idx    <= 2'd0;
                 if (tx_done) sent <= sent + 16'd1;
-                else pend <= 1'b1;              // aborted by the PHY: send again
+                else if (en) pend <= 1'b1;      // aborted by the PHY: send again
             end
         end
     end

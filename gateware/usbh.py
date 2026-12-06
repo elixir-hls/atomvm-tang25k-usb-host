@@ -11,7 +11,7 @@ The link to the PHY (`link`):
   "ulpi" : ulpi_link.v on the ULPI pads of a USB3300 (`pads`: clk, data, dir, nxt, stp, rst); with
            ulpi_rtl="ehls" the same link written in elixir-hls (ehls/ulpi_link.ex -> ulpi_link_ehls.v).
   "utmi" : utmi_host_link.v on the UTMI of a PHY in the FPGA (`pads`: a UTMI record, below).
-           It answers the ULPI register accesses of src/ as a USB3300 does, so the C library and
+           It answers the ULPI register accesses of the driver as a USB3300 does, so the driver and
            the blocks behind the link are the same for both.
 
 Clock domains

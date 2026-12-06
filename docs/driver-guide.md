@@ -10,15 +10,16 @@ complete example; this guide follows it.
 
 ## How the work is divided
 
-![The layers: the application and the driver in Elixir, this package's :usb_host NIFs and C library, the USB host in the FPGA, the pipeline; control goes from the CPU to the host once, the data flows from the host into the pipeline continuously](images/driver_layers.svg)
+![The layers: the application and the driver in Elixir, this package's :usb_host and its driver process, the USB host in the FPGA, the pipeline; control goes from the CPU to the host once, the data flows from the host into the pipeline continuously](images/driver_layers.svg)
 
 Setting the device up is a sequence of control transfers, slow and done once: the CPU does
 it, in the driver's Elixir code. The data stream is fast and continuous: once the driver
 starts the bulk IN engine, the FPGA keeps asking the device for data and hands the payload to
 the pipeline, one byte per word.
 
-The driver uses this package only through `:usb_host` (lib/usb_host.erl). The C library and
-the host's CSRs underneath belong to this package and may change with the hardware.
+The driver uses this package only through `:usb_host` (lib/usb_host.erl). Underneath, the
+package's own Elixir process (`EHLS.USBHost.Driver`) owns the host's registers and buffers:
+they belong to this package and may change with the hardware.
 
 ## A driver package
 
@@ -36,8 +37,7 @@ EHLS_BLOCKS=../atomvm-tang25k-usb-host:../mydev
 ```
 
 atomvm-tang25k-hls's scripts compile every package's lib/ into the application's pack, and
-the `:usb_host` NIFs are in AtomVM when the SoC has the USB host (the application uses
-`EHLS.USBHost`).
+`:usb_host` reaches the host when the SoC has it (the application uses `EHLS.USBHost`).
 
 ## The steps
 
@@ -123,26 +123,16 @@ that records the transfers and answers the reads. atomvm-tang25k-rtlsdr's
 `test/ref/transfers.sh` runs the driver this way against the C driver it replaced, on the
 host, and requires every transfer to be the same.
 
-## Drivers in C
-
-A driver can also be C (NIFs built into AtomVM), on the C library under `:usb_host`:
-`usbh_bus_reset` and `usbh_bulk_in_start` / `stop` / `stats` / `usbh_debug` (usbh.h),
-`usb_enumerate` (usb_enum.h), `usbh_ctrl_in` / `usbh_ctrl_out` and the single transactions of
-`usb_xact` (usb_xfer.h), `ulpi_read` (ulpi.h). Its sources go in the package's src/ (compiled
-into AtomVM with every package's src/ on the include path), each file inside
-`#if __has_include("usbh_csr.h")` so that it builds into nothing on a SoC without the host.
-C is for what Elixir cannot reach yet, such as single transactions on other endpoints.
-
 ## What it supports, and what not yet
 
 What the FM radio needs:
 
 - In a pipeline, bulk IN only, from one engine: one data stream from one device. No bulk OUT,
   interrupt or isochronous transfers into or out of a pipeline.
-- From Elixir, control transfers on endpoint 0; from C also single transactions.
+- Control transfers on endpoint 0. No single transactions on other endpoints from the CPU.
 - One high-speed device, directly or behind a hub, and one full / low-speed device behind the
   hub.
 
 The functions wait until they are done; a bus reset alone takes a few hundred milliseconds (a
-200 ms debounce of the attach, 15 ms of reset, 12 ms of recovery, usbh.c). The calling
-process waits, and with it the rest of AtomVM.
+200 ms debounce of the attach, 15 ms of reset, 12 ms of recovery). The calling process waits;
+the others go on, and calls from several processes take turns in the driver process.

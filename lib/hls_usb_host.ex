@@ -14,7 +14,7 @@ defmodule EHLS.USBHost do
       full, and drops nothing; while it is stopped the bytes are dropped.
 
   The host is there whenever the package is used (the CPU's transfers alone, without a pipeline, too). The C side is
-  src/usb/ (ULPI registers, bus reset and the HS handshake, transactions, enumeration, hubs), on the registers
+  EHLS.USBHost.Driver (ULPI registers, bus reset and the HS handshake, transactions, enumeration, hubs), on the registers
   `usbh_*` (the names and layouts of the C's `CSR_USBH_*`) and the packet buffers in the window `usbh_mem` (TX at 0,
   RX at 0x800).
 
@@ -47,8 +47,8 @@ defmodule EHLS.USBHost do
   @wires %{
     # the link: a register access, the packet to send, what it receives
     reg_req: 1, reg_we: 1, reg_addr: 6, reg_wdata: 8, reg_done: 1, reg_rdata: 8,
-    # the CPU's commands: the answers on the ULPI clock, and the last of each kept in :sys (the ack)
-    reg_answer_u: 25, reg_acked: 24, xfer_answer_u: 41, xfer_acked: 40,
+    # the bus reset's PHY register writes, before the CPU's
+    seq_req: 1, seq_addr: 6, seq_wdata: 8, seq_done: 1, resetting: 1,
     tx_valid: 1, tx_data: 8, tx_last: 1, tx_ack: 1, tx_done: 1, tx_abort: 1,
     rxcmd: 8, rx_active: 1, rx_valid: 1, rx_data: 8, rx_end: 1, rx_err: 1, link_dbg_u: 16,
     # the transmit sources (chirp, SOF, transactions) and the mux's answers, a bit each
@@ -61,7 +61,7 @@ defmodule EHLS.USBHost do
     sof_en: 1, frame_load: 1, frame_init: 11,
     sof_frame_u: 11, sof_uframe: 3, sof_pulse: 1, uf_timer: 16, sof_sent: 16, sof_missed: 16,
     # the CPU's transaction, the arbiter, the engine
-    cpu_start: 1, cpu_kind: 2, cpu_addr: 7, cpu_endp: 4, cpu_data1: 1, cpu_len: 10, cpu_split: 23,
+    cpu_start: 1, cpu_kind: 2, cpu_addr: 7, cpu_endp: 4, cpu_data1: 1, cpu_len: 10, cpu_split: 23, cpu_off: 9,
     xa_start: 1, xa_kind: 2, xa_addr: 7, xa_endp: 4, xa_data1: 1, xa_len: 10, xa_split: 23,
     bulk_go: 1, iso_go: 1, iso_done: 1, x_from_iso: 1, cpu_done: 1, bulk_done: 1, cpu_rx_we: 1, bulk_rx_we: 1,
     x_busy: 1, x_rx_we: 1, rx_waddr: 9, rx_wbyte: 8, x_done: 1, x_pid: 8, x_rx_len: 10, x_flags: 6, x_count: 16,
@@ -111,17 +111,23 @@ defmodule EHLS.USBHost do
       ulpi_freq_value: {:register, :r, 32},
       chirp_ctrl: {:register, :w, 32},
       chirp_stat: {:register, :r, 32},
-      sof_ctrl: {:register, :w, 1},
+      reset_cmd: {:register, :w, 32, written: :reset_go},
+      reset_stat: {:register, :r, 32},
+      sof_ctrl: {:register, :w, 1, written: :sof_ctrl_go},
       sof_frame: {:register, :w, 11, written: :sof_go},
       sof_stat: {:register, :r, 32},
       xfer_cmd: {:register, :w, 32, written: :xfer_go},
       xfer_stat: {:register, :r, 32},
       xfer_split: {:register, :w, 23},
+      # where the transaction's OUT data starts in tx_buf and its IN data goes in rx_buf (bytes, modulo 512)
+      xfer_off: {:register, :w, 9},
       bulk_ctrl: {:register, :w, 32},
       bulk_pkts: {:register, :r, 32},
       bulk_naks: {:register, :r, 32},
       bulk_err: {:register, :r, 32},
       link_dbg: {:register, :r, 16},
+      # microframes (125 us) counted on the ULPI clock, SOF on or off: the driver's time for a transfer
+      uframe: {:register, :r, 32},
       # the packet buffers, the window usbh_mem
       tx_buf: {:memory, :w, :u8, 512},
       rx_buf: {:memory, :r, :u8, 512, at: 0x800},

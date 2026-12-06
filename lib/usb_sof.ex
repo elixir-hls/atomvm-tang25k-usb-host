@@ -15,7 +15,8 @@ defmodule EHLS.USBHost.SOF do
     * `uframe_cyc`: the microframe in ULPI clocks (7500 = 125 us at 60 MHz);
     * `sof_pulse`: one cycle when an SOF has been requested (for the transaction scheduler).
 
-  `rst` clears what is being sent and the microframe timer, as `en` low does; the frame number and the
+  `en` low stops new SOFs; one already offered to the link or being sent is finished first (a TXCMD on the bus
+  must end with its packet). `rst` clears what is being sent and the microframe timer; the frame number and the
   counters keep their values: the state is outside the domain's reset (`reset: false`), the reset is an
   input of the step.
   """
@@ -73,16 +74,19 @@ defmodule EHLS.USBHost.SOF do
     {loaded_frame, loaded_uframe} = if frame_load == 1, do: {frame_init, 0}, else: {frame, uframe}
 
     next =
-      if rst == 1 or en == 0 do
+      # en low: no new SOF, but one offered to the link (pend) or being sent (active) is finished (a TXCMD on the
+      # bus must end with its packet)
+      if rst == 1 or (en == 0 and pend == 0 and active == 0) do
         {loaded_frame, loaded_uframe, 0, 0, sent, missed, 0, 0, 0, en}
       else
         # the microframe timer; the first SOF right after enable
-        boundary = en_d == 0 or ((uf_timer + 1) &&& 0xFFFF) == uframe_cyc
+        boundary = en == 1 and (en_d == 0 or ((uf_timer + 1) &&& 0xFFFF) == uframe_cyc)
 
         {frame2, uframe2, pulse2, timer2, missed2, pend2} =
           if boundary do
             {f, u} =
-              if en_d == 1 do
+              # a load on this edge wins over the advance
+              if en_d == 1 and frame_load == 0 do
                 {if(uframe == 7, do: (frame + 1) &&& 0x7FF, else: loaded_frame), (uframe + 1) &&& 7}
               else
                 {loaded_frame, loaded_uframe}
@@ -99,7 +103,7 @@ defmodule EHLS.USBHost.SOF do
 
         {pend4, active4, idx4, sent4} =
           if active == 1 and (tx_done == 1 or tx_abort == 1) do
-            if tx_done == 1, do: {pend3, 0, 0, (sent + 1) &&& 0xFFFF}, else: {1, 0, 0, sent}
+            if tx_done == 1, do: {pend3, 0, 0, (sent + 1) &&& 0xFFFF}, else: {en, 0, 0, sent}
           else
             {pend3, active3, idx3, sent}
           end
