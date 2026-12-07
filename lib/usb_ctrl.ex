@@ -214,4 +214,129 @@ defmodule EHLS.USBHost.Ctrl do
      {final_stage, s_dir, s_addr, s_len, s_done, s_toggle, deadline3, errs3, s_tries, sphase2, cs4, naks3, errors3,
       lp3, lf3}}
   end
+
+  # ---- the transfer as one instance: the driver's waiting around ctrl_step, a step of its own ----
+  #
+  # ctrl_transfer(req) runs a whole control transfer in the caller (EHLS.CpuLoop; on the board one generated C call
+  # when its loop is there): the request {dir, addr, len, mps0, hub, port, ls}, then a sample {now, xfer_stat,
+  # uframe} each round (the CPU's time in ms first). xfer_loop takes them as the driver's loop did:
+  #
+  #   * the first sample: uframe's base, the request through ctrl_step;
+  #   * a transaction out: xfer_stat done (its done bit is the answer to the last xfer_cmd written): the microframes
+  #     since the last sample with them (at most 0xFFFF; no action from them), then the answer; not done after 16
+  #     samples and the time past the command's + 2 ms: -ETIMEDOUT (status 5) with the stage (4 as 2) and last PID;
+  #   * waiting for a microframe (after a NYET): uframe moved: its microframes; else the time past the wait's start
+  #     + 2 ms (no ULPI clock): -ETIMEDOUT as above.
+  #
+  # state: {ctrl_step's, route {mps0, hub, port, ls}, request {dir, addr, len}, phase, last uframe, deadline, samples
+  # not done}; phase 0 idle, 1 asked, 2 a transaction out, 3 waiting for a microframe, 4 over
+
+  defhls req_event({dir, addr, len, mps0, hub, port, ls} :: {u1, u7, u16, u7, u7, u7, u1}) ::
+           {u1, {u1, u7, u16, u7, u7, u7, u1}, {u32, u32, u32}},
+         do: {0, {dir, addr, len, mps0, hub, port, ls}, {0, 0, 0}}
+
+  defhls sample_event({now, stat, uf} :: {u32, u32, u32}) :: {u1, {u1, u7, u16, u7, u7, u7, u1}, {u32, u32, u32}},
+    do: {1, {0, 0, 0, 0, 0, 0, 0}, {now, stat, uf}}
+
+  defhls xfer_loop({kind, {rdir, raddr, rlen, rmps0, rhub, rport, rls}, {now, stat, uf}} ::
+                     {u1, {u1, u7, u16, u7, u7, u7, u1}, {u32, u32, u32}},
+                   {{c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14}, {mps0, hub, port, ls},
+                    {dir, addr, len}, phase, last, deadline, reads} ::
+                     {{u3, u1, u7, u16, u16, u1, u12, u3, u2, u2, u10, u16, u8, u8, u6}, {u7, u7, u7, u1},
+                      {u1, u7, u16}, u3, u32, u32, u5}) ::
+           {{u2, {u2, u7, u1, u10, u9, u23}, {u3, u16, u2, u8, u6, u16, u8}},
+            {{u3, u1, u7, u16, u16, u1, u12, u3, u2, u2, u10, u16, u8, u8, u6}, {u7, u7, u7, u1},
+             {u1, u7, u16}, u3, u32, u32, u5}} do
+    cst = {c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14}
+    n0 = (uf - last) &&& 0xFFFFFFFF
+    n = if n0 > 0xFFFF, do: 0xFFFF, else: n0
+    late = if now != deadline and ((now - deadline) &&& 0xFFFFFFFF) < 0x80000000, do: 1, else: 0
+    done = stat &&& 1
+    out = if kind == 1 and phase == 2 and done == 1, do: 1, else: 0
+    asked = if kind == 1 and phase == 1, do: 1, else: 0
+    ticked = if kind == 1 and phase == 3 and n > 0, do: 1, else: 0
+
+    # the microframes while a transaction ran, before its answer
+    {_, cst1} =
+      if out == 1 and n > 0,
+        do: ctrl_step({{3, 0, 0, n, 0, 0, 0}, {mps0, hub, port, ls}}, cst),
+        else: {{0, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0}}, cst}
+
+    answer = {2, 0, 0, 0, (stat >>> 8) &&& 0xFF, (stat >>> 16) &&& 0x3F, (stat >>> 22) &&& 0x3FF}
+
+    {main, ev} =
+      cond do
+        asked == 1 -> {1, {1, dir, addr, len, 0, 0, 0}}
+        out == 1 -> {1, answer}
+        ticked == 1 -> {1, {3, 0, 0, n, 0, 0, 0}}
+        true -> {0, {0, 0, 0, 0, 0, 0, 0}}
+      end
+
+    {{act, xact, reply}, cst2} =
+      if main == 1,
+        do: ctrl_step({ev, {mps0, hub, port, ls}}, cst1),
+        else: {{0, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0}}, cst1}
+
+    timeout =
+      if kind == 1 and
+           ((phase == 2 and done == 0 and reads > 16 and late == 1) or (phase == 3 and n == 0 and late == 1)),
+         do: 1,
+         else: 0
+
+    tstage = if c0 == 4, do: 2, else: c0
+
+    action =
+      cond do
+        timeout == 1 -> {2, {0, 0, 0, 0, 0, 0}, {5, 0, tstage, c13, 0, 0, 0}}
+        main == 1 and act != 0 -> {act, xact, reply}
+        true -> {0, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0}}
+      end
+
+    {phase2, deadline2, reads2} =
+      cond do
+        kind == 0 -> {1, deadline, 0}
+        timeout == 1 -> {4, deadline, reads}
+        main == 1 and act == 1 -> {2, (now + 2) &&& 0xFFFFFFFF, 0}
+        main == 1 and act == 0 -> {3, (now + 2) &&& 0xFFFFFFFF, 0}
+        main == 1 -> {4, deadline, reads}
+        phase == 2 and done == 0 -> {2, deadline, if(reads == 31, do: 31, else: reads + 1)}
+        true -> {phase, deadline, reads}
+      end
+
+    last2 = if asked == 1 or out == 1 or ticked == 1, do: uf, else: last
+    {route2, req2} =
+      if kind == 0, do: {{rmps0, rhub, rport, rls}, {rdir, raddr, rlen}}, else: {{mps0, hub, port, ls}, {dir, addr, len}}
+
+    {action, {cst2, route2, req2, phase2, last2, deadline2, reads2}}
+  end
+
+  defhls xact?({act, _xact, _reply} :: {u2, {u2, u7, u1, u10, u9, u23}, {u3, u16, u2, u8, u6, u16, u8}}) :: u1,
+    do: if(act == 1, do: 1, else: 0)
+
+  defhls reply?({act, _xact, _reply} :: {u2, {u2, u7, u1, u10, u9, u23}, {u3, u16, u2, u8, u6, u16, u8}}) :: u1,
+    do: if(act == 2, do: 1, else: 0)
+
+  # the transaction into xfer_split, xfer_off, xfer_cmd (kind[1:0], data1[2], addr[14:8], len[25:16]), in that order
+  defhls xact_regs({_act, {kind, addr, data1, len, off, split}, _reply} ::
+                     {u2, {u2, u7, u1, u10, u9, u23}, {u3, u16, u2, u8, u6, u16, u8}}) :: {u23, u9, u32},
+    do: {split, off, kind ||| (data1 <<< 2) ||| (addr <<< 8) ||| (len <<< 16)}
+
+  defhls reply_of({_act, _xact, reply} :: {u2, {u2, u7, u1, u10, u9, u23}, {u3, u16, u2, u8, u6, u16, u8}}) ::
+           {u3, u16, u2, u8, u6, u16, u8},
+         do: reply
+
+  @doc """
+  A control transfer, `ctrl_transfer({dir, addr, len, mps0, hub, port, ls}, hw: module)`: the SETUP packet (and an
+  OUT's data) in `tx_buf` before, an IN's data in `rx_buf` after; answers ctrl_step's reply `{status, count, stage,
+  last_pid, last_flags, naks, errors}`, status 5 a timeout (no answer of the engine, or no microframe, for 2 ms).
+  """
+  definstance ctrl_transfer(req), on: :nif do
+    actions =
+      [req |> map(&req_event/1), poll({now_ms(), input(:xfer_stat), input(:uframe)}) |> map(&sample_event/1)]
+      |> merge()
+      |> transform({{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0}, 0, 0, 0, 0}, &xfer_loop/2)
+
+    actions |> filter(&xact?/1) |> map(&xact_regs/1) |> output([:xfer_split, :xfer_off, :xfer_cmd])
+    actions |> filter(&reply?/1) |> map(&reply_of/1)
+  end
 end

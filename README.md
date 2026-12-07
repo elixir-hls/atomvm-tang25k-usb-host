@@ -113,8 +113,12 @@ The control transfer is a step too, `EHLS.USBHost.Ctrl.ctrl_step` (lib/usb_ctrl.
 request, a transaction's answer, microframes passed: one at each SOF in a circuit, any number from the CPU), one
 action back (the next transaction, or the transfer's end), as
 the USB 2.0 specification has it (NAKs for 500 ms, errors, repeated packets, NYET and PING, STALL, split
-transactions behind a hub). `ELIXIR_HLS=../elixir-hls mix test` runs it against a device model written in Elixir
-(test/support/).
+transactions behind a hub). The whole transfer is one instance, `ctrl_transfer(req)`: `xfer_loop` takes the request
+and a sample of the CPU's time, `xfer_stat` and `uframe` each round (`poll`), gives `ctrl_step` the microframes
+before each answer and waits for the next microframe after a NYET, ends a transfer whose engine or microframes
+stand still for 2 ms with -ETIMEDOUT, and writes each transaction into `xfer_split`, `xfer_off`, `xfer_cmd`. The
+driver calls it once per transfer. `ELIXIR_HLS=../elixir-hls mix test` runs it against a device model written in
+Elixir (test/support/), through `hw:`.
 
 The CPU writes the packet buffers in whole 32-bit words: a write with only some
 byte enables set writes the whole word (elixir-hls memories), where gateware/usbh.py kept the other
