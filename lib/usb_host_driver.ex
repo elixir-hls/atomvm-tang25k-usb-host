@@ -6,8 +6,8 @@ defmodule EHLS.USBHost.Driver do
     * the bus reset around the package's circuit (VBUS on, the attach poll, the 200 ms debounce, the circuit's
       reset with the high-speed handshake, the recovery with SOF running, the retry with VBUS off after a reset
       without a chirp);
-    * control transfers: `EHLS.USBHost.Ctrl.ctrl_step` run here (its events: the request, each transaction's
-      answer, and the microframes from the SOF generator's count), its transactions written to the package;
+    * control transfers: `EHLS.USBHost.Ctrl.ctrl_transfer` called here (ctrl_step with the waiting for the engine's
+      answers and the package's microframe count, one instance), its transactions written to the package;
     * enumeration (directly or behind a USB 2.0 hub) and the routes of the addresses;
     * the bulk IN engine's registers, `debug/0`.
 
@@ -54,7 +54,6 @@ defmodule EHLS.USBHost.Driver do
   @hub_addr 1
   @hs_addr 2
   @fs_addr 3
-  @ctrl_idle {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 
   # ---- the API (lib/usb_host.erl calls these) ----
 
@@ -287,9 +286,14 @@ defmodule EHLS.USBHost.Driver do
     end
   end
 
-  # ---- control transfers: ctrl_step in this process ----
+  # ---- control transfers: ctrl_transfer in this process ----
 
   defp route(s, addr), do: Map.get(s.routes, addr, {0, 0, 0, 0})
+
+  # the package's registers: as the build has the transfer (its C on the board); another module (a test's model): the
+  # transfer as Elixir, through it
+  defp transfer_opts(%{hw: EHLS.USBHost.HW}), do: []
+  defp transfer_opts(s), do: [hw: s.hw]
 
   defp set_route(s, addr, route), do: %{s | routes: Map.put(s.routes, addr, route)}
 
@@ -300,90 +304,24 @@ defmodule EHLS.USBHost.Driver do
     end
   end
 
-  # {:ok, bytes, stage, pid} or {:error, {errno, stage, pid}}
+  # {:ok, bytes, stage, pid} or {:error, {errno, stage, pid}}: the transfer as one call (EHLS.USBHost.Ctrl's
+  # ctrl_transfer: ctrl_step with the waiting for the engine and the microframes, as one instance)
   def ctrl(s, dir, addr, setup, len, data) do
-    route = route(s, addr)
+    {mps0, hub, port, ls} = route(s, addr)
     s.hw.tx_write(0, setup <> data)
     d = if dir == :in, do: 1, else: 0
-    {action, st} = Ctrl.ctrl_step({{1, d, addr, len, 0, 0, 0}, route}, @ctrl_idle)
-    run(s, route, action, st, uframe(s))
-  end
-
-  defp run(_s, _route, {2, _xact, reply}, _st, _last) do
-    {status, count, stage, last_pid, _flags, _naks, _errors} = reply
+    {status, count, stage, last_pid, _flags, _naks, _errors} =
+      Ctrl.ctrl_transfer({d, addr, len, mps0, hub, port, ls}, transfer_opts(s))
 
     case status do
       0 -> {:ok, count, stage, last_pid}
       1 -> {:error, {@eio, stage, last_pid}}
       2 -> {:error, {@eagain, stage, last_pid}}
       3 -> {:error, {@epipe, stage, last_pid}}
+      5 -> {:error, {@etimedout, stage, last_pid}}
       _ -> {:error, {@eproto, stage, last_pid}}
     end
   end
-
-  defp run(s, route, {1, {kind, addr, data1, len, off, split}, _}, st, last) do
-    s.hw.write(:xfer_split, split)
-    s.hw.write(:xfer_off, off)
-    s.hw.write(:xfer_cmd, kind ||| data1 <<< 2 ||| (addr &&& 0x7F) <<< 8 ||| len <<< 16)
-
-    case poll(s, :xfer_stat, 1, 2) do
-      {:ok, x} ->
-        # the microframes while it ran (no action from them: a transaction is out), then its answer
-        {n, last} = elapsed(s, last)
-        st = if n > 0, do: elem(uframes(route, st, n), 1), else: st
-        answer = {2, 0, 0, 0, x >>> 8 &&& 0xFF, x >>> 16 &&& 0x3F, x >>> 22}
-        {action, st} = Ctrl.ctrl_step({answer, route}, st)
-        run(s, route, action, st, last)
-
-      :timeout ->
-        # the engine did not finish (no ULPI clock?): the stage and the last PID the step had
-        timed_out(st)
-    end
-  end
-
-  defp run(s, route, {0, _, _}, st, last) do
-    # waiting for the next microframe (a complete-split after a NYET): all that passed, one event
-    case wait_uframe(s, last, s.hw.now_ms() + 2) do
-      {n, last} ->
-        {action, st} = uframes(route, st, n)
-        run(s, route, action, st, last)
-
-      :timeout ->
-        # the microframe count stands still: no ULPI clock
-        timed_out(st)
-    end
-  end
-
-  defp timed_out(st) do
-    stage = elem(st, 0)
-    {:error, {@etimedout, if(stage == 4, do: 2, else: stage), elem(st, 13)}}
-  end
-
-  # The step's time is the package's microframe count (uframe), counted on the ULPI clock whether SOF runs or not:
-  # one source, read now and then, its difference since the last read given to the step as one event.
-  defp uframe(s), do: s.hw.read(:uframe) &&& 0xFFFFFFFF
-
-  # {microframes since last, the count now}
-  defp elapsed(s, last) do
-    now = uframe(s)
-    {(now - last) &&& 0xFFFFFFFF, now}
-  end
-
-  # until a microframe has passed, or :timeout when the count stands still past the deadline (ms)
-  defp wait_uframe(s, last, deadline) do
-    # the time before the count: a count still standing after the deadline stood all that time (a pause of the
-    # process between the two reads cannot make a moving count look still)
-    late = s.hw.now_ms() > deadline
-
-    case elapsed(s, last) do
-      {0, _} -> if late, do: :timeout, else: wait_uframe(s, last, deadline)
-      found -> found
-    end
-  end
-
-  # n microframes passed (n >= 1), one event of the step
-  # (at most 65535 in the event: past the NAK limit's 4000 anyway)
-  defp uframes(route, st, n), do: Ctrl.ctrl_step({{3, 0, 0, min(n, 0xFFFF), 0, 0, 0}, route}, st)
 
   # ---- enumeration, directly or behind a USB 2.0 hub ----
 
