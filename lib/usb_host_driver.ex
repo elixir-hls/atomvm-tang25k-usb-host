@@ -290,6 +290,11 @@ defmodule EHLS.USBHost.Driver do
 
   defp route(s, addr), do: Map.get(s.routes, addr, {0, 0, 0, 0})
 
+  # the package's registers: as the build has the transfer (its C on the board); another module (a test's model): the
+  # transfer as Elixir, through it
+  defp transfer_opts(%{hw: EHLS.USBHost.HW}), do: []
+  defp transfer_opts(s), do: [hw: s.hw]
+
   defp set_route(s, addr, route), do: %{s | routes: Map.put(s.routes, addr, route)}
 
   defp ctrl_in(s, addr, setup, len) do
@@ -306,7 +311,7 @@ defmodule EHLS.USBHost.Driver do
     s.hw.tx_write(0, setup <> data)
     d = if dir == :in, do: 1, else: 0
     {status, count, stage, last_pid, _flags, _naks, _errors} =
-      Ctrl.ctrl_transfer({d, addr, len, mps0, hub, port, ls}, hw: s.hw)
+      Ctrl.ctrl_transfer({d, addr, len, mps0, hub, port, ls}, transfer_opts(s))
 
     case status do
       0 -> {:ok, count, stage, last_pid}
