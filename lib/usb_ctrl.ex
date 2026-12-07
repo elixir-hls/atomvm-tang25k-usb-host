@@ -235,7 +235,8 @@ defmodule EHLS.USBHost.Ctrl do
            {u1, {u1, u7, u16, u7, u7, u7, u1}, {u32, u32, u32}},
          do: {0, {dir, addr, len, mps0, hub, port, ls}, {0, 0, 0}}
 
-  defhls sample_event({now, stat, uf} :: {u32, u32, u32}) :: {u1, {u1, u7, u16, u7, u7, u7, u1}, {u32, u32, u32}},
+  # the status and the microframe count read first, the time after them (as run/5 looked at the clock after a read)
+  defhls sample_event({stat, uf, now} :: {u32, u32, u32}) :: {u1, {u1, u7, u16, u7, u7, u7, u1}, {u32, u32, u32}},
     do: {1, {0, 0, 0, 0, 0, 0, 0}, {now, stat, uf}}
 
   defhls xfer_loop({kind, {rdir, raddr, rlen, rmps0, rhub, rport, rls}, {now, stat, uf}} ::
@@ -296,9 +297,11 @@ defmodule EHLS.USBHost.Ctrl do
       cond do
         kind == 0 -> {1, deadline, 0}
         timeout == 1 -> {4, deadline, reads}
-        main == 1 and act == 1 -> {2, (now + 2) &&& 0xFFFFFFFF, 0}
+        # the engine's 2 ms from the first sample after the command (written after this round), as run/5 after its write
+        main == 1 and act == 1 -> {2, deadline, 0}
         main == 1 and act == 0 -> {3, (now + 2) &&& 0xFFFFFFFF, 0}
         main == 1 -> {4, deadline, reads}
+        phase == 2 and done == 0 and reads == 0 -> {2, (now + 2) &&& 0xFFFFFFFF, 1}
         phase == 2 and done == 0 -> {2, deadline, if(reads == 31, do: 31, else: reads + 1)}
         true -> {phase, deadline, reads}
       end
@@ -332,7 +335,7 @@ defmodule EHLS.USBHost.Ctrl do
   """
   definstance ctrl_transfer(req), on: :nif do
     actions =
-      [req |> map(&req_event/1), poll({now_ms(), input(:xfer_stat), input(:uframe)}) |> map(&sample_event/1)]
+      [req |> map(&req_event/1), poll({input(:xfer_stat), input(:uframe), now_ms()}) |> map(&sample_event/1)]
       |> merge()
       |> transform({{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0}, 0, 0, 0, 0}, &xfer_loop/2)
 
