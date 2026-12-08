@@ -15,8 +15,12 @@ defmodule EHLS.USBHost.Driver do
   reset's: -1 the PHY does not answer, -2 VBUS did not stick, -3 no device chirp, -4 not in high speed, -5 no SOF,
   -6 the circuit's reset did not finish. enumerate/0's step: 1-6 the device (or hub) at address 1, 11-15 the hub's
   ports, 21-26 the high-speed device at 2, 31-36 the full / low-speed one at 3.
+
+  On the board the module runs as C (`use EHLS, on: :nif`, `EHLS.NIF.Module`): its callbacks as the CPU's machine
+  code in this process, with `EHLS.USBHost.HW`'s; on the host (`mix test`) as written.
   """
   use GenServer
+  use EHLS, on: :nif
   import Bitwise
   alias EHLS.USBHost.Ctrl
 

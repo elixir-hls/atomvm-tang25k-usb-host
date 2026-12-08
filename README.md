@@ -47,6 +47,11 @@ the registers the host has, a hub, devices behind it; test/driver_random_test.ex
 errors, NYETs, a CPU looking late) and checks what must hold whatever they are (it ends, the 500 ms NAK limit,
 success when nothing should fail it).
 
+On the board the driver and `EHLS.USBHost.HW` (the registers and buffers by name) run as C (`use EHLS, on: :nif`,
+elixir-hls' `EHLS.NIF.Module`): the board build makes their C from this Elixir and lists in `<module>.callouts`
+what goes back to the BEAM (the call of `ctrl_transfer`, `:timer.sleep`, `:io.format`). On the host (`mix test`),
+and with an elixir-hls without `on: :nif`, they run as Elixir.
+
 The hardware is written in elixir-hls (lib/hls_usb_host.ex and the modules beside it in lib/): the ULPI link layer,
 SOF, the HS chirp, the bus reset (SE0, the chirp, high speed and SOF in one step on the PHY's
 clock, whose deadlines the CPU cannot keep), transactions, the bulk IN engine (two 512-byte banks,
