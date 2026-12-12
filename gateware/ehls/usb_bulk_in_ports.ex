@@ -22,7 +22,4 @@ defmodule EHLS.USBHost.BulkIn.Ports do
     for {dir, ports} <- [in: @inputs, out: @outputs], {name, width} <- ports, into: %{},
       do: {name, %{direction: dir, width: width, ports: [name]}}
   end
-
-  @doc false
-  def ports, do: [inputs: @inputs, outputs: @outputs]
 end
