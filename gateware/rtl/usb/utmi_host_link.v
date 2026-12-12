@@ -1,6 +1,7 @@
 // utmi_host_link.v: the USB host's link for a PHY with a UTMI (a PHY in the FPGA, no ULPI): the client
 // ports of ulpi_link.v (register access, transmit packet port, RX CMD / receive) on the PHY's UTMI.
-// USBHost(..., link="utmi") instantiates it in place of ulpi_link (gateware/usbh.py).
+// The Python host at the tag python-reference (gateware/usbh.py, USBHost(..., link="utmi")) placed it in place
+// of ulpi_link.
 //
 // Registers (the ones the host's driver uses, as the USB3300 has them, so the driver runs unchanged):
 // 0x00-0x03 vendor / product ID 0424:0004 (RO), Function Control 0x04 (+1 set, +2 clear), Interface

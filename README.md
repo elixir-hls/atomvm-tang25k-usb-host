@@ -107,11 +107,9 @@ ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
 `gateware/ehls/gen_ehls.sh`) on random traffic, with resets in between, and compares their outputs
 in every cycle; where the two leave a value undefined (data while it is not valid, the link's debug
 counters and last RX CMD from a reset until both have a new one) the testbench skips it, as its comments
-say. `test/bench/run.sh` builds the whole host twice as a SoC without a CPU, the
-package and the hand-written host of gateware/usbh.py, and drives both as the driver does (the PHY's
-registers, bus reset with the HS handshake (the package's `reset_cmd` against the CPU's steps), SOF,
-a control transfer, NAK, PING, OUT, data at an offset in the buffers (the package's `xfer_off`
-against offset 0), the bulk IN engine, the ULPI clock's frequency, the microframe count (the package's), register commands written while CLKOUT is stopped) on a USB3300
+say. `test/bench/run.sh` builds the whole host as a SoC without a CPU and drives it as the driver does (the PHY's
+registers, bus reset with the HS handshake (`reset_cmd`), SOF, a control transfer, NAK, PING, OUT, data at an
+offset in the buffers (`xfer_off`), the bulk IN engine, the ULPI clock's frequency, the microframe count (the package's), register commands written while CLKOUT is stopped) on a USB3300
 model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU reads and what the device
 sees must be as in test/bench/expected.log.
 
@@ -127,15 +125,17 @@ driver calls it once per transfer. `ELIXIR_HLS=../elixir-hls mix test` runs it a
 Elixir (test/support/), through `hw:`.
 
 The CPU writes the packet buffers in whole 32-bit words: a write with only some
-byte enables set writes the whole word (elixir-hls memories), where gateware/usbh.py kept the other
-bytes. `EHLS.Memory`'s `put_elem` reads the word and writes it back with one element changed.
+byte enables set writes the whole word (elixir-hls memories). `EHLS.Memory`'s `put_elem` reads the word and writes it back with one element changed.
 
 ## The soft PHY
 
 This version has no soft PHY (`phy: "soft"`, a USB 2.0 HS PHY inside the FPGA with no PHY chip):
-the host's blocks are written in elixir-hls on the ULPI of a USB3300, and the soft PHY's link is
-still to be. Its gateware stays in gateware/softphy.py and gateware/rtl/softphy/ (after
+the host's blocks are written in elixir-hls on the ULPI of a USB3300, and the soft PHY's link and its
+placement are still to be (#21). Its Verilog is in gateware/rtl/softphy/ (after
 [ciniml/fpga_samples](https://github.com/ciniml/fpga_samples)' `UsbPhy`), not used by the package.
+
+The host before this package, in Python (LiteX) with hand-written Verilog and the C driver, including the
+soft PHY's placement, is at the tag `python-reference`.
 
 From usb-rtl-sdr-tang25k and usb-rtl-sdr-tv.
 

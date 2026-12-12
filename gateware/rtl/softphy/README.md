@@ -1,7 +1,8 @@
 # The soft USB 2.0 HS PHY
 
 A USB 2.0 high-speed PHY in the FPGA (no PHY chip): the pins, a few resistors and two LVDS
-comparators; 4x oversampling with IDES16 / OSER16 at 960 MHz. Used by `{EHLS.USBHost, phy: "soft"}`
+comparators; 4x oversampling with IDES16 / OSER16 at 960 MHz. Not used by the package
+now (its placement in elixir-hls is #21); the Python host at the tag `python-reference` placed it
 (gateware/softphy.py) through the UTMI (utmi_host_link.v).
 
 From [ciniml/fpga_samples](https://github.com/ciniml/fpga_samples) (commit abbbde4), Boost Software

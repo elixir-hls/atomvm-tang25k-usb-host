@@ -3,7 +3,7 @@
 // Everything here runs on the ULPI clock. All bus timing is relative to the rising edge
 // (USB3300 DS Table 6.2: PHY input setup 5.0 ns / hold 0 ns, PHY output delay 2.0-5.0 ns).
 //
-// Pad timing (checked by STA with set_input_delay / set_output_delay, see gateware/usbh.py):
+// Pad timing (checked by STA with set_input_delay / set_output_delay, in gateware/usbh.py at the tag python-reference):
 //   * DATA in, DIR, NXT are registered once at the pad (data_q / dir_q / nxt_q). These three
 //     describe the same bus cycle and are what the RX side and the register-read use.
 //   * DATA out and STP are registered (data_o / stp_o) — IOB output registers.

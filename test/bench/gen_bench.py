@@ -3,10 +3,8 @@
 The whole host as a SoC without a CPU, for test/bench/tb_host_bench.v: its CSRs and its packet buffers on a
 Wishbone bus the testbench drives (ports wb_*), its ULPI pads as the board has them (J4 / J5).
 
-  gen_bench.py ref <out>          the host of gateware/usbh.py (hls_usb_host.host)
-  gen_bench.py pkg <out> <hw>     the package EHLS.USBHost written in elixir-hls, compiled into <hw> (its wirings,
-                                  the circuits' .sv made by CIRCT): hls_litex.add_hls, elixir-hls' LiteX backend
-                                  on PYTHONPATH
+  gen_bench.py <out> <hw>     the package EHLS.USBHost written in elixir-hls, compiled into <hw> (its wirings, the
+                              circuits' .sv made by CIRCT): hls_litex.add_hls, elixir-hls' LiteX backend on PYTHONPATH
 
 Writes <out>/top.v, <out>/sources.txt (the Verilog the top instantiates, one path a line) and <out>/csr.vh (the
 CSRs' byte addresses, `define CSR_<NAME> as the C's CSR_USBH_<NAME>_ADDR; USBH_BUF the packet buffers' window).
@@ -22,7 +20,6 @@ from litex.soc.integration.soc_core import SoCCore
 from litex.soc.interconnect import wishbone
 from litex.gen import LiteXModule
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 # the system clock's nominal frequency: 100 kHz, so that a "second" (ulpi_freq) is 100000 clocks, 2 ms of the
 # testbench's 50 MHz; ulpi_freq_value then reads the ULPI clock's cycles in 2 ms (about 120000)
 SYS_CLK_FREQ = 100e3
@@ -81,23 +78,15 @@ def csr_defines(soc, gateware):
 
 
 def main():
-    variant, out = sys.argv[1], os.path.abspath(sys.argv[2])
+    out, hw = os.path.abspath(sys.argv[1]), sys.argv[2]
     os.makedirs(out, exist_ok=True)
     platform = GenericPlatform("bench", _io, _connectors)
     soc = Bench(platform)
-    if variant == "ref":
-        sys.path.insert(0, os.path.join(HERE, "..", "..", "gateware"))
-        import hls_usb_host
-        host = hls_usb_host.host(soc)
-        # (no pipeline: the bulk IN bytes dropped, as the package drops them without one)
-        soc.comb += host.iq.ready.eq(1)
-        region = "usbh"
-    else:
-        import hls_litex
-        # (the options a device's toolchain has, set by the backend)
-        platform.toolchain.options = {}
-        hls_litex.add_hls(soc, sys.argv[3])
-        region = "usbh"
+    import hls_litex
+    # (the options a device's toolchain has, set by the backend)
+    platform.toolchain.options = {}
+    hls_litex.add_hls(soc, hw)
+    region = "usbh"
     # (the reset synchronizers as flip-flops, as LiteX's simulation has them)
     verilog = platform.get_verilog(soc, name="top", special_overrides=sim_special_overrides)
     # (written from out: the memories' contents, top_*.init, go where top.v reads them)
@@ -115,7 +104,7 @@ def main():
     with open(os.path.join(out, "sources.txt"), "w") as f:
         for path, _language, _library, *_ in platform.sources:
             f.write(os.path.abspath(path) + "\n")
-    buf = soc.bus.regions["usbh_buf"].origin if "usbh_buf" in soc.bus.regions else soc.bus.regions["usbh_mem"].origin
+    buf = soc.bus.regions["usbh_mem"].origin
     with open(os.path.join(out, "csr.vh"), "w") as f:
         f.write("\n".join(csr_defines(soc, region) + [f"`define USBH_BUF 32'h{buf:08x}"]) + "\n")
     print(out)
