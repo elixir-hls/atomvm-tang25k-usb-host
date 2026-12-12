@@ -4,7 +4,7 @@ defmodule AtomVMTang25KUSBHost.MixProject do
   def project do
     [
       app: :atomvm_tang25k_usb_host,
-      version: "0.1.0",
+      version: "0.2.0",
       elixir: "~> 1.18",
       elixirc_paths: ["lib"],
       deps: deps(),
