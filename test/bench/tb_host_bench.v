@@ -1,8 +1,8 @@
-// The whole host, as the driver drives it, on ulpi_phy_model.v: top.v from gen_bench.py (`define PKG for the package
-// EHLS.USBHost, else gateware/usbh.py's host), its CSRs from csr.vh. The CPU's steps are those of the driver
+// The whole host, as the driver drives it, on ulpi_phy_model.v: top.v from gen_bench.py (the package EHLS.USBHost),
+// its CSRs from csr.vh. The CPU's steps are those of the driver
 // (lib/usb_host_driver.ex: a PHY register access, the bus reset with shorter waits, a transaction, the bulk IN
 // engine's start / stop); what they read, and
-// what the device saw on the bus, go to the log (+log=<file>) without times: run.sh compares the two hosts' logs.
+// what the device saw on the bus, go to the log (+log=<file>) without times: run.sh compares the log with expected.log.
 `timescale 1ns / 1ps
 `include "csr.vh"
 
@@ -24,21 +24,13 @@ module tb_host_bench;
     wire [7:0] data;
     wire       dir, nxt, stp, phy_rst, ulpi_clk;
     reg [31:0] log;
-    reg [31:0] phy_log;                         // the PHY model's log: log, or 0 (nothing) where the hosts may differ
+    reg [31:0] phy_log;                         // the PHY model's log: log, or 0 (nothing) where the bus is not checked
 
-`ifdef PKG
     top dut (.sys_clk(sys_clk), .sys_rst(sys_rst),
              .usbh_ulpi_clk(ulpi_clk), .usbh_data(data), .usbh_dir(dir), .usbh_nxt(nxt), .usbh_stp(stp),
              .usbh_rst(phy_rst),
              .wb_adr(wb_adr), .wb_dat_w(wb_dat_w), .wb_dat_r(wb_dat_r), .wb_sel(wb_sel), .wb_cyc(wb_cyc),
              .wb_stb(wb_stb), .wb_ack(wb_ack), .wb_we(wb_we));
-`else
-    top dut (.sys_clk(sys_clk), .sys_rst(sys_rst),
-             .ulpi_clk(ulpi_clk), .ulpi_data(data), .ulpi_dir(dir), .ulpi_nxt(nxt), .ulpi_stp(stp),
-             .ulpi_rst(phy_rst),
-             .wb_adr(wb_adr), .wb_dat_w(wb_dat_w), .wb_dat_r(wb_dat_r), .wb_sel(wb_sel), .wb_cyc(wb_cyc),
-             .wb_stb(wb_stb), .wb_ack(wb_ack), .wb_we(wb_we));
-`endif
 
     ulpi_phy_model #(.DEV_ADDR(0), .BULK_PACKETS(6)) phy (
         .clk_free(osc & osc_en), .reset(phy_rst), .clk(ulpi_clk), .data(data), .dir(dir), .nxt(nxt), .stp(stp), .log(phy_log));
@@ -95,24 +87,15 @@ module tb_host_bench;
     endtask
 
     // ---- transactions ----
-    // where the transaction's data is in the buffers: the package's xfer_off; usbh.py has none (0)
+    // where the transaction's data is in the buffers: the package's xfer_off
     reg [8:0] xoff = 0;
-    function [31:0] buf_off(input [8:0] o);
-`ifdef PKG
-        buf_off = o;
-`else
-        buf_off = 0;
-`endif
-    endfunction
 
     task xact(input [1:0] kind, input [6:0] addr, input [3:0] endp, input data1, input [9:0] len);
         reg [31:0] st, w;
         integer t, k;
         begin
             wb_write(`CSR_XFER_SPLIT, 32'd0);
-`ifdef PKG
             wb_write(`CSR_XFER_OFF, xoff);
-`endif
             wb_write(`CSR_XFER_CMD, kind | (data1 << 2) | (endp << 4) | (addr << 8) | (len << 16));
             st = 0;
             for (t = 0; t < 5000 && !st[0]; t = t + 1) wb_read(`CSR_XFER_STAT, st);
@@ -123,7 +106,7 @@ module tb_host_bench;
                 if (kind == 2 && st[31:22] != 0) begin
                     $fwrite(log, " data");
                     for (k = 0; k < st[31:22] && k < 64; k = k + 4) begin
-                        wb_read(`USBH_BUF + 32'h800 + ((buf_off(xoff) + k) & 32'h1ff), w);
+                        wb_read(`USBH_BUF + 32'h800 + ((xoff + k) & 32'h1ff), w);
                         $fwrite(log, " %h", w);
                     end
                 end
@@ -174,25 +157,12 @@ module tb_host_bench;
         ulpi_read(6'h15);
         // bus reset with the HS handshake: the device's K (2000 clocks), the host's K-J pairs of 300 clocks;
         // SE0 120 us, high speed 30 us after the chirp
-`ifdef PKG
         // the package's bus reset: the same steps on the ULPI clock, then SOF from frame 0
         // SE0 1100 us here: 66,000 clocks, over 16 bits
         wb_write(`CSR_RESET_CMD, 1100 | (30 << 16));
         wb_read(`CSR_RESET_STAT, v);
         $fdisplay(log, "cpu bus reset under way: done %0d", v[0]);
         for (t = 0; t < 100000 && !v[0]; t = t + 1) wb_read(`CSR_RESET_STAT, v);
-`else
-        $fdisplay(log, "cpu bus reset under way: done 0");
-        wb_write(`CSR_CHIRP_CTRL, 1 | (3 << 4) | (300 << 16));
-        ulpi_write(6'h04, 8'h50);
-        wait_sys(6000);
-        wb_write(`CSR_CHIRP_CTRL, (3 << 4) | (300 << 16));
-        wait_sys(1500);
-        ulpi_write(6'h04, 8'h40);
-        wb_write(`CSR_SOF_FRAME, 0);
-        wait_sys(100);
-        wb_write(`CSR_SOF_CTRL, 1);
-`endif
         // three microframes of SOF
         wait_sys(19000);
         wb_read(`CSR_CHIRP_STAT, v);
@@ -215,8 +185,8 @@ module tb_host_bench;
         xoff = 0;
         xact(2'd3, 7'd0, 4'd1, 1'b0, 10'd0);
         xoff = 9'h1fc;
-        wb_write(`USBH_BUF + buf_off(xoff), 32'h44332211);
-        wb_write(`USBH_BUF + ((buf_off(xoff) + 4) & 32'h1ff), 32'h00000055);
+        wb_write(`USBH_BUF + xoff, 32'h44332211);
+        wb_write(`USBH_BUF + ((xoff + 4) & 32'h1ff), 32'h00000055);
         xact(2'd1, 7'd0, 4'd3, 1'b0, 10'd5);
         xoff = 0;
 
@@ -246,8 +216,8 @@ module tb_host_bench;
         if (!(v >= 119990 && v <= 120010)) $display("ulpi_freq_value %0d", v);
 
         // ---- two register reads written while CLKOUT is stopped (no reset): when it is back the CPU gets the
-        // newest one's answer (usbh.py runs the newest alone; the package may run an older one first, answered with
-        // its own number, so the bus is not logged here) ----
+        // newest one's answer (the package may run an older one first, answered with its own number, so the bus is not
+        // logged here) ----
         phy_log = 0;
         @(negedge osc) osc_en = 1'b0;
         wb_write(`CSR_REG_CMD, 32'h00);
@@ -273,7 +243,6 @@ module tb_host_bench;
         for (t = 0; t < 2000 && !v[8]; t = t + 1) wb_read(`CSR_REG_STAT, v);
         $fdisplay(log, "cpu ulpi read written in the reset: done %0d data %h", v[8], v[7:0]);
 
-`ifdef PKG
         // ---- the package's bus reset (no line in the log unless it fails; the PHY's writes not logged) ----
         phy_log = 0;
         // a second reset_cmd written while the first is under way: it runs after it, then done
@@ -323,7 +292,6 @@ module tb_host_bench;
         if ((v[15:0] - w0[15:0]) - (w2[31:16] - w1[31:16]) > 1 && (w2[31:16] - w1[31:16]) - (v[15:0] - w0[15:0]) > 1)
             $fdisplay(log, "pkg: uframe %0d, SOF %0d in 4 microframes", v[15:0] - w0[15:0], w2[31:16] - w1[31:16]);
         phy_log = log;
-`endif
 
         $fdisplay(log, "end");
         $fclose(log);

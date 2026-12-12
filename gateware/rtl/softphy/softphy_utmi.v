@@ -1,11 +1,11 @@
 // softphy_utmi: the soft USB 2.0 HS PHY (ciniml/fpga_samples' UsbPhy behind usb_phy_gowin_sl, 4x
 // oversampling with IDES16 / OSER16, LITE: UsbCdr and the smaller transmitter) with its UTMI brought out
-// for the host's utmi_host_link (USBHost(link="utmi"), gateware/usbh.py).
+// for the host's utmi_host_link (placed by the Python host at the tag python-reference).
 //   utmi_host_link (clk60) --UTMI--> usb_phy_gowin_sl (CMP1=0, CMP_DN_INV=1, SE0_REG=1) --> the pins
 // Line: D+ / D- through 100R, two LVDS comparators against VREF (the D- pair wired the other way
 // round), 36R terminations switched by two pins; no pull-up (a host), VBUS from the board.
 // Clocks: clk_ref 50 MHz -> pll_usb60 (60 MHz) -> pll_hs960 (960 / 480 MHz) -> the PHY's CLKDIVs
-// (pclk 120 MHz, clk60 60 MHz); the constraints are in gateware/softphy.py.
+// (pclk 120 MHz, clk60 60 MHz); the constraints were in gateware/softphy.py, at the tag python-reference.
 module softphy_utmi (
     input  wire        clk_ref,        // 50 MHz
     output wire        clk60_o,        // the PHY's 60 MHz: the host's link clock
