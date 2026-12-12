@@ -6,7 +6,10 @@ defmodule EHLS.USBHost.HW do
   #
   # The buffers are written and read in whole 32-bit words (offsets and lengths multiples of 4): a write is padded
   # with zeros to its word.
+  #
+  # As C on the board (use EHLS, on: :nif), like the driver: called from the driver's C, its runtime's NIFs directly.
 
+  use EHLS, on: :nif
   @compile {:no_warn_undefined, :hw_kernels}
   @package :usbh
 
