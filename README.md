@@ -49,8 +49,9 @@ success when nothing should fail it).
 
 On the board the driver and `EHLS.USBHost.HW` (the registers and buffers by name) run as C (`use EHLS, on: :nif`,
 elixir-hls' `EHLS.NIF.Module`): the board build makes their C from this Elixir and lists in `<module>.callouts`
-what goes back to the BEAM (the call of `ctrl_transfer`, `:timer.sleep`, `:io.format`). On the host (`mix test`),
-and with an elixir-hls without `on: :nif`, they run as Elixir.
+what goes back to the BEAM (`:timer.sleep`, `:io.format`). The driver is declared `direct: true`: a caller placed as
+C calls its `handle_call/3` directly, in the caller's process, as one NIF call, its state held by the runtime. On the
+host (`mix test`), and with an elixir-hls without `on: :nif`, they run as Elixir.
 
 The hardware is written in elixir-hls (lib/hls_usb_host.ex and the modules beside it in lib/): the ULPI link layer,
 SOF, the HS chirp, the bus reset (SE0, the chirp, high speed and SOF in one step on the PHY's
