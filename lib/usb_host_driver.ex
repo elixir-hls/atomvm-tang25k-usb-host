@@ -18,10 +18,12 @@ defmodule EHLS.USBHost.Driver do
 
   On the board the module runs as C (`use EHLS, on: :nif, direct: true`, `EHLS.NIF.Module`): a placed caller's
   `GenServer.call(..., :infinity)` runs its `handle_call/3` directly, and its callbacks as the CPU's machine
-  code in this process, with `EHLS.USBHost.HW`'s; on the host (`mix test`) as written.
+  code in this process, with `EHLS.USBHost.HW`'s; on the host (`mix test`) as written. Its slice is 20 ms
+  (`slice_ms: 20`): one call (a control transfer, about 10 ms) runs to its end without being suspended, as the C
+  driver's NIF did, and the VM's other processes wait at most that long.
   """
   use GenServer
-  use EHLS, on: :nif, direct: true
+  use EHLS, on: :nif, direct: true, slice_ms: 20
   import Bitwise
   alias EHLS.USBHost.Ctrl
 
