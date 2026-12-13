@@ -8,7 +8,7 @@ stream never passes through the CPU.
 In the application's mix.exs, beside its target:
 
 ```elixir
-{:atomvm_tang25k_usb_host, "~> 0.1"}
+{:atomvm_tang25k_usb_host, "~> 0.3"}
 ```
 
 ```elixir
@@ -99,12 +99,12 @@ Two simulations check it (iverilog 12):
 
 ```sh
 sh test/sim/run.sh
-ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
+CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
 ```
 
 `test/sim/run.sh` uses the checked-in `gateware/rtl/usb/*_ehls.v` (`gateware/ehls/gen_ehls.sh` writes them);
 `gen_ehls.sh` and `test/bench/run.sh` run elixir-hls' `mix ehls.verilog` from this package's Mix project
-(elixir_hls 0.1.0 has no `mix ehls.verilog`: `ELIXIR_HLS=<elixir-hls checkout>` until the next release).
+(elixir_hls 0.2 or later; `ELIXIR_HLS=<elixir-hls checkout>` builds with that checkout instead).
 
 `test/sim/run.sh` runs each block's step next to the hand-written Verilog it replaces
 (gateware/rtl/usb/, the comparisons in gateware/ehls/, their Verilog from
@@ -125,7 +125,7 @@ transactions behind a hub). The whole transfer is one instance, `ctrl_transfer(r
 and a sample of the CPU's time, `xfer_stat` and `uframe` each round (`poll`), gives `ctrl_step` the microframes
 before each answer and waits for the next microframe after a NYET, ends a transfer whose engine or microframes
 stand still for 2 ms with -ETIMEDOUT, and writes each transaction into `xfer_split`, `xfer_off`, `xfer_cmd`. The
-driver calls it once per transfer. `ELIXIR_HLS=../elixir-hls mix test` runs it against a device model written in
+driver calls it once per transfer. `mix test` runs it against a device model written in
 Elixir (test/support/), through `hw:`.
 
 The CPU writes the packet buffers in whole 32-bit words: a write with only some

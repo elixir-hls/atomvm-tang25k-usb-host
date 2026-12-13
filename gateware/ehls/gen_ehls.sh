@@ -4,8 +4,8 @@
 #   CIRCT_BIN=<CIRCT bin directory> sh gateware/ehls/gen_ehls.sh <name>...
 # with <name> a module of gateware/ehls (usb_sof, usb_bufs, ...): the instance <name> of its module ...Compare as the
 # module <name>_ehls, with the ports of <name>.v (test/sim/run.sh compares the two cycle by cycle). Needs what
-# mix ehls.verilog needs (CIRCT, python3 with LiteX); ELIXIR_HLS=<elixir-hls checkout> (elixir_hls 0.1.0 has no
-# mix ehls.verilog: a checkout until the next release).
+# mix ehls.verilog needs (CIRCT, python3 with LiteX; elixir_hls 0.2 or later); ELIXIR_HLS=<elixir-hls checkout> builds
+# with that checkout instead.
 set -e
 : "${CIRCT_BIN:?Set CIRCT_BIN to the CIRCT bin directory}"
 [ $# -gt 0 ] || { echo "usage: gen_ehls.sh <name>..."; exit 1; }
