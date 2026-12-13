@@ -2,7 +2,7 @@ defmodule EHLS.USBHost.XactArb do
   @moduledoc """
   Shares the transaction engine between the isochronous OUT engine, the CPU (one command at a time) and the
   bulk IN engine, in that order of priority, in elixir-hls on the ULPI clock: the ports of
-  `usb_xact_arb.v`; the test bench compares the two cycle by cycle. The bulk engine keeps the bus busy
+  the hand-written `usb_xact_arb.v` it replaces (at the tag v0.2.0). The bulk engine keeps the bus busy
   otherwise. The owner of the running transaction gets its done pulse and its received bytes (CPU -> the
   RX buffer the CPU reads, bulk -> the bulk engine's banks).
 

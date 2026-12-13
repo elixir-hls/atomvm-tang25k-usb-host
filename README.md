@@ -95,23 +95,15 @@ application, like its own. Each block is a module of lib/ with its step, a clock
 package's wires on the PHY's 60 MHz clock; `EHLS.USBHost.Control` has the CPU's registers
 `usbh_*` and the crossings between the two clocks.
 
-Two simulations check it (iverilog 12):
+A simulation checks it (iverilog 12):
 
 ```sh
-sh test/sim/run.sh
 CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
 ```
 
-`test/sim/run.sh` uses the checked-in `gateware/rtl/usb/*_ehls.v` (`gateware/ehls/gen_ehls.sh` writes them);
-`gen_ehls.sh` and `test/bench/run.sh` run elixir-hls' `mix ehls.verilog` from this package's Mix project
+It runs elixir-hls' `mix ehls.verilog` from this package's Mix project
 (elixir_hls 0.2 or later; `ELIXIR_HLS=<elixir-hls checkout>` builds with that checkout instead).
-
-`test/sim/run.sh` runs each block's step next to the hand-written Verilog it replaces
-(gateware/rtl/usb/, the comparisons in gateware/ehls/, their Verilog from
-`gateware/ehls/gen_ehls.sh`) on random traffic, with resets in between, and compares their outputs
-in every cycle; where the two leave a value undefined (data while it is not valid, the link's debug
-counters and last RX CMD from a reset until both have a new one) the testbench skips it, as its comments
-say. `test/bench/run.sh` builds the whole host as a SoC without a CPU (`mix ehls.verilog --soc`) and drives it as the driver does (the PHY's
+It builds the whole host as a SoC without a CPU (`mix ehls.verilog --soc`) and drives it as the driver does (the PHY's
 registers, bus reset with the HS handshake (`reset_cmd`), SOF, a control transfer, NAK, PING, OUT, data at an
 offset in the buffers (`xfer_off`), the bulk IN engine, the ULPI clock's frequency, the microframe count (the package's), register commands written while CLKOUT is stopped) on a USB3300
 model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU reads and what the device
@@ -139,7 +131,7 @@ placement are still to be (#21). Its Verilog is in gateware/rtl/softphy/ (after
 [ciniml/fpga_samples](https://github.com/ciniml/fpga_samples)' `UsbPhy`), not used by the package.
 
 The host before this package, in Python (LiteX) with hand-written Verilog and the C driver, including the
-soft PHY's placement, is at the tag `python-reference`.
+soft PHY's placement, is at the tag v0.2.0.
 
 From usb-rtl-sdr-tang25k and usb-rtl-sdr-tv.
 

@@ -2,9 +2,8 @@ defmodule EHLS.USBHost.ULPILink do
   @moduledoc """
   The ULPI link layer for the USB3300 in elixir-hls: everything on the PHY's 60 MHz CLKOUT
   (`clock_domain(:ulpi)`): the pad registers, then one clocked `transform` whose state is the link's other
-  registers. The package's circuits place it on its pads; `gateware/ehls/ulpi_link.ex` places it on the
-  ports of `ulpi_link.v` (generated into `gateware/rtl/usb/ulpi_link_ehls.v` by gen_ehls.sh), and
-  test/sim/tb_ulpi_link_compare.v compares the two cycle by cycle.
+  registers. The package's circuits place it on its pads. It replaces the
+  hand-written `ulpi_link.v` (at the tag v0.2.0).
 
   All bus timing is relative to the rising edge (USB3300 DS Table 6.2: PHY input setup 5.0 ns / hold 0 ns,
   PHY output delay 2.0-5.0 ns):

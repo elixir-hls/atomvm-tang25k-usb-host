@@ -1,7 +1,7 @@
 defmodule EHLS.USBHost.Bufs do
   @moduledoc """
-  The packet buffers between the CPU and the transaction engine in elixir-hls. `gateware/ehls/usb_bufs.ex` places
-  the step on the ports of `usb_bufs.v`, and the test bench compares the two cycle by cycle.
+  The packet buffers between the CPU and the transaction engine in elixir-hls, with the
+  ports of the hand-written `usb_bufs.v` it replaces (at the tag v0.2.0).
 
   Two memories of 512 bytes shared with the CPU (the package's `tx_buf` and `rx_buf`): TX, which the CPU writes in
   32-bit words and the engine reads a byte at a time, and RX, which the engine writes a byte at a time and the

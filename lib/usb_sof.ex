@@ -1,8 +1,8 @@
 defmodule EHLS.USBHost.SOF do
   @moduledoc """
   The high-speed SOF generator in elixir-hls (one SOF per 125 us microframe), on the ULPI clock: one clocked
-  `transform` whose state is the generator's registers. The ports of `usb_sof.v`; the test bench compares
-  the two cycle by cycle.
+  `transform` whose state is the generator's registers. The ports of the hand-written
+  `usb_sof.v` it replaces (at the tag v0.2.0).
 
   SOF token on ULPI: TXCMD 0x45 (TX CMD 01 + PID 0101), then two bytes, `frame[7:0]` and
   `{crc5, frame[10:8]}` (the PHY makes the PID byte from the TXCMD). The frame number counts USB frames: it
@@ -70,7 +70,7 @@ defmodule EHLS.USBHost.SOF do
     tx_last = if idx == 2, do: 1, else: 0
     out = {tx_valid, tx_data, tx_last, frame, uframe, sof_pulse, uf_timer, sent, missed}
 
-    # the next registers (usb_sof.v's always block, the later assignment winning)
+    # the next registers (the later assignment winning)
     {loaded_frame, loaded_uframe} = if frame_load == 1, do: {frame_init, 0}, else: {frame, uframe}
 
     next =
