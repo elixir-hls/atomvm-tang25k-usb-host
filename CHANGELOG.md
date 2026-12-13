@@ -10,6 +10,8 @@ Needs elixir_hls 0.2. The host written in elixir-hls, with no Python and no hand
   `slice_ms: 20` (#20).
 - The Python host removed from main (kept at the tag `python-reference`) (#23); the Verilog of the blocks and the
   bench from `mix ehls.verilog` (#25, #26).
+- The hand-written Verilog of the host's blocks and its cycle-by-cycle comparisons (test/sim/) removed from main
+  (kept at the tag v0.2.0) (#29).
 - No soft PHY in this version (#21).
 
 ## 0.2.0 (2026-12-12)

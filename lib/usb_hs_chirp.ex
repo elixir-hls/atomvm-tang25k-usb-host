@@ -1,8 +1,8 @@
 defmodule EHLS.USBHost.HSChirp do
   @moduledoc """
   The host side of the USB 2.0 high-speed detection handshake (§7.1.7.5) in elixir-hls, on the ULPI clock:
-  one clocked `transform` whose state is the registers of `usb_hs_chirp.v`, with its ports; the test bench
-  compares the two cycle by cycle.
+  one clocked `transform` whose state is the registers of the hand-written `usb_hs_chirp.v` it
+  replaces (at the tag v0.2.0), with its ports.
 
   While the host drives reset (SE0) a high-speed device answers with chirp K (1-7 ms). The host must start
   its own K-J chirp sequence within 100 us after the device's chirp ends, and keep alternating K/J (each

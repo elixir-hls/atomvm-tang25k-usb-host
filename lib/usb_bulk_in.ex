@@ -1,7 +1,7 @@
 defmodule EHLS.USBHost.BulkIn do
   @moduledoc """
   Continuous bulk IN (the RTL-SDR's IQ endpoint) in elixir-hls on the ULPI clock: the ports of
-  `usb_bulk_in.v`; the test bench compares the two cycle by cycle.
+  the hand-written `usb_bulk_in.v` it replaces (at the tag v0.2.0).
 
   While `en`, it asks the transaction arbiter for IN transactions (`xreq`). Each answer is sorted: DATAx with
   the expected toggle commits the packet (its bank goes to the reader, the toggle flips, the other bank takes

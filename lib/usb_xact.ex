@@ -1,7 +1,7 @@
 defmodule EHLS.USBHost.Xact do
   @moduledoc """
   Runs one USB high-speed transaction, in elixir-hls on the ULPI clock: one clocked `transform` whose state
-  is the registers of `usb_xact.v`, with its ports; the test bench compares the two cycle by cycle.
+  is the registers of the hand-written `usb_xact.v` it replaces (at the tag v0.2.0), with its ports.
 
     * kind 0 SETUP: token SETUP, DATA0 + payload (`len` bytes from the TX buffer), wait for the handshake;
     * kind 1 OUT: token OUT, DATA0/1 + payload, wait for the handshake;
@@ -214,7 +214,7 @@ defmodule EHLS.USBHost.Xact do
 
     out = {tx_valid, tx_data, tx_last, buf_tx_raddr, busy, we, waddr, wbyte, done, pid, rx_len, flags, count}
 
-    # ---- the next registers (usb_xact.v's always block, the later assignment winning) ----
+    # ---- the next registers (the later assignment winning) ----
     # the pulses drop every cycle
     o0 = {0, waddr, wbyte, 0, pid, rx_len, flags, count}
     slot_ok = sof_en == 0 or (uf_timer >= @guard_lo and uf_timer < @guard_hi)

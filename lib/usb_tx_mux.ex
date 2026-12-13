@@ -1,7 +1,7 @@
 defmodule EHLS.USBHost.TxMux do
   @moduledoc """
   Shares the ULPI link's transmit port between the packet sources, in elixir-hls on the ULPI clock: the ports
-  of `usb_tx_mux.v`; the test bench compares the two cycle by cycle.
+  of the hand-written `usb_tx_mux.v` it replaces (at the tag v0.2.0).
 
   Priority at packet boundaries only: 0 = chirp, 1 = SOF, 2 = transactions. Once a source's first byte (the
   TXCMD) is taken, it owns the port until `tx_done` / `tx_abort`. The sources come packed: `s_valid`,
