@@ -1,36 +1,27 @@
 #!/bin/sh
 # The whole host on a ULPI PHY model, as the driver (lib/usb_host_driver.ex) drives it (tb_host_bench.v):
 #   ELIXIR_HLS=<elixir-hls checkout> CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
-# Builds the package EHLS.USBHost (lib/, compiled by elixir-hls, its circuits made Verilog by CIRCT) as a SoC without a
-# CPU (gen_bench.py), runs the steps (iverilog 12, about 3 minutes) and compares what it read and what the device saw
-# with expected.log. Needs Python with LiteX. (The hand-written host it replaced, checked against the same file, is at
-# the tag python-reference.)
+# Builds the package EHLS.USBHost (lib/) as a SoC without a CPU with elixir-hls' mix ehls.verilog --soc, from the
+# package's own Mix project (ELIXIR_HLS: elixir_hls 0.1.0 has no --soc, so a checkout until the next release), its system clock nominally
+# 100 kHz so that a "second" (ulpi_freq) is 100000 clocks, 2 ms of the testbench's 50 MHz. Then runs the steps
+# (iverilog 12, about 3 minutes) and compares what it read and what the device saw with expected.log. Needs what
+# mix ehls.verilog needs (CIRCT, python3 with LiteX). (The hand-written host it replaced, checked against the same
+# file, is at the tag python-reference.)
 set -e
-: "${ELIXIR_HLS:?Set ELIXIR_HLS to an elixir-hls checkout}"
 : "${CIRCT_BIN:?Set CIRCT_BIN to the CIRCT bin directory}"
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-ELIXIR_HLS=$(cd "$ELIXIR_HLS" && pwd)
 T=$(mktemp -d)
 trap 'rm -rf $T' EXIT
 
-# the package: its modules compiled, the circuits' manifest, their Verilog
-(cd "$ELIXIR_HLS" && mix compile >/dev/null)
-EBIN="$ELIXIR_HLS/_build/dev/lib/elixir_hls/ebin"
-mkdir -p "$T/ebin" "$T/hw"
-(cd "$ROOT" && EHLS_OUT_DIR="$T/hw" EHLS_SOC=litex elixirc -o "$T/ebin" -pa "$EBIN" lib/*.ex)
-python3 "$ELIXIR_HLS/priv/gen_manifest.py" "$T/hw" >/dev/null
-for f in "$T"/hw/*.comb.mlir; do
-  bash "$ELIXIR_HLS/priv/compile_comb.sh" "$f" "${f%.mlir}.sv"
-done
+(cd "$ROOT" && mix deps.get && mix ehls.verilog --soc --sys-clk-hz 100000 --out "$T" lib/*.ex) >"$T/mix.log" 2>&1 \
+  || { cat "$T/mix.log"; echo "mix ehls.verilog --soc failed"; exit 1; }
+V="$T/verilog"
 
-PYTHONPATH="$ELIXIR_HLS/priv/backend/litex${PYTHONPATH:+:$PYTHONPATH}" \
-  python3 "$HERE/gen_bench.py" "$T/pkg" "$T/hw" >/dev/null 2>&1 || { echo "gen_bench.py failed"; exit 1; }
-
-iverilog -g2012 -I "$T/pkg" -o "$T/pkg/bench.vvp" "$HERE/tb_host_bench.v" "$HERE/ulpi_phy_model.v" \
-  "$T/pkg/top.v" $(cat "$T/pkg/sources.txt") 2>&1 | grep -v -E "Padding|expects 16 bits, got 13" || true
-(cd "$T/pkg" && vvp -n bench.vvp +log=bench.log >/dev/null)
-if diff "$HERE/expected.log" "$T/pkg/bench.log" >"$T/pkg.diff"; then
+iverilog -g2012 -I "$V" -o "$V/bench.vvp" "$HERE/tb_host_bench.v" "$HERE/ulpi_phy_model.v" \
+  "$V/top.v" $(cat "$V/sources.txt") 2>&1 | grep -v -E "Padding|expects 16 bits, got 13" || true
+(cd "$V" && vvp -n bench.vvp +log=bench.log >/dev/null)
+if diff "$HERE/expected.log" "$V/bench.log" >"$T/pkg.diff"; then
   echo "PASS: the steps and the bus as expected.log"
 else
   echo "FAIL:"; cat "$T/pkg.diff"; exit 1

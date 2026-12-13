@@ -102,12 +102,16 @@ sh test/sim/run.sh
 ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
 ```
 
+`test/sim/run.sh` uses the checked-in `gateware/rtl/usb/*_ehls.v` (`gateware/ehls/gen_ehls.sh` writes them);
+`gen_ehls.sh` and `test/bench/run.sh` run elixir-hls' `mix ehls.verilog` from this package's Mix project
+(elixir_hls 0.1.0 has no `mix ehls.verilog`: `ELIXIR_HLS=<elixir-hls checkout>` until the next release).
+
 `test/sim/run.sh` runs each block's step next to the hand-written Verilog it replaces
 (gateware/rtl/usb/, the comparisons in gateware/ehls/, their Verilog from
 `gateware/ehls/gen_ehls.sh`) on random traffic, with resets in between, and compares their outputs
 in every cycle; where the two leave a value undefined (data while it is not valid, the link's debug
 counters and last RX CMD from a reset until both have a new one) the testbench skips it, as its comments
-say. `test/bench/run.sh` builds the whole host as a SoC without a CPU and drives it as the driver does (the PHY's
+say. `test/bench/run.sh` builds the whole host as a SoC without a CPU (`mix ehls.verilog --soc`) and drives it as the driver does (the PHY's
 registers, bus reset with the HS handshake (`reset_cmd`), SOF, a control transfer, NAK, PING, OUT, data at an
 offset in the buffers (`xfer_off`), the bulk IN engine, the ULPI clock's frequency, the microframe count (the package's), register commands written while CLKOUT is stopped) on a USB3300
 model with a device behind it (test/bench/ulpi_phy_model.v); what the CPU reads and what the device
