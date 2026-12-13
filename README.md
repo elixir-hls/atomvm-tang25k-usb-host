@@ -99,12 +99,12 @@ Two simulations check it (iverilog 12):
 
 ```sh
 sh test/sim/run.sh
-CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
+ELIXIR_HLS=../elixir-hls CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
 ```
 
 `test/sim/run.sh` uses the checked-in `gateware/rtl/usb/*_ehls.v` (`gateware/ehls/gen_ehls.sh` writes them);
 `gen_ehls.sh` and `test/bench/run.sh` run elixir-hls' `mix ehls.verilog` from this package's Mix project
-(`ELIXIR_HLS=<elixir-hls checkout>` for one not yet released).
+(elixir_hls 0.1.0 has no `mix ehls.verilog`: `ELIXIR_HLS=<elixir-hls checkout>` until the next release).
 
 `test/sim/run.sh` runs each block's step next to the hand-written Verilog it replaces
 (gateware/rtl/usb/, the comparisons in gateware/ehls/, their Verilog from
