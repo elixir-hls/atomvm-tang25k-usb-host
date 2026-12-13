@@ -1,6 +1,6 @@
 # atomvm-tang25k-usb-host
 
-A USB 2.0 high-speed host on a USB3300 ULPI PHY, for
+A USB 2.0 high-speed host on a USB3300 ULPI PHY or on a PHY inside the FPGA (the soft PHY), for
 [atomvm-tang25k-hls](https://github.com/elixir-hls/atomvm-tang25k-hls) (with [elixir-hls](https://github.com/elixir-hls/elixir-hls)): a block
 package (`EHLS.Blocks`) whose bulk IN engine feeds a pipeline directly, so a device's data
 stream never passes through the CPU.
@@ -63,7 +63,7 @@ hanging.
 
 ## Pins
 
-Default: PMOD J4 / J5 of the Sipeed Tang Primer 25K Dock (the timing-critical ones in one
+The USB3300's default: PMOD J4 / J5 of the Sipeed Tang Primer 25K Dock (the timing-critical ones in one
 bank; CLK on a clock-capable pin):
 
 | Signal | Pin | Dock |
@@ -123,12 +123,50 @@ Elixir (test/support/), through `hw:`.
 The CPU writes the packet buffers in whole 32-bit words: a write with only some
 byte enables set writes the whole word (elixir-hls memories). `EHLS.Memory`'s `put_elem` reads the word and writes it back with one element changed.
 
-## The soft PHY
+## The soft PHY (no PHY chip)
 
-This version has no soft PHY (`phy: "soft"`, a USB 2.0 HS PHY inside the FPGA with no PHY chip):
-the host's blocks are written in elixir-hls on the ULPI of a USB3300, and the soft PHY's link and its
-placement are still to be (#21). Its Verilog is in gateware/rtl/softphy/ (after
-[ciniml/fpga_samples](https://github.com/ciniml/fpga_samples)' `UsbPhy`), not used by the package.
+`phy: "soft"` runs the host on a USB 2.0 HS PHY inside the FPGA: Dock J4, a few resistors and two
+LVDS input pairs used as comparators, 4x oversampling at 960 MHz. The PHY is Verilog
+(gateware/rtl/softphy/, after [ciniml/fpga_samples](https://github.com/ciniml/fpga_samples)' `UsbPhy`):
+the package places it beside its circuits (`verilog/1` of `EHLS.Blocks`) with its pins and clock
+constraints. Its link, `EHLS.USBHost.UTMILink`, is written in elixir-hls on the PHY's UTMI and its
+60 MHz clock; it answers the register accesses as a USB3300 does (ID 0424:0004), so the driver and
+the other blocks are the same for both PHYs.
+
+The PHY decides which circuits are built, so it is an option of the build, in the application's
+config (as the package's circuits are compiled with it):
+
+```elixir
+# config/config.exs
+config :elixir_hls, block_options: [{EHLS.USBHost, phy: "soft"}]
+```
+
+The PMOD board's pins (FPGA balls; each pair a differential pair of the FPGA, in 3.3 V banks).
+Default J4; the same board fits J6 at the same positions, with `pins:`:
+
+| PMOD | J4 (default) | J6 | Signal | I/O | On the board |
+|---|---|---|---|---|---|
+| 1 / 7 | G11 / G10 | F5 / G5 | `dx_p` / `dx_n`: D+ / D-, transmit and receive | LVCMOS33D | 100R in series |
+| 2 / 8 | D11 / D10 | G7 / G8 | `cmpdp_p` / `cmpdp_n`: D+ / VREF | LVDS25 in | D+ direct, VREF |
+| 4 / 10 | C11 / C10 | H5 / J5 | `cmpdm_p` / `cmpdm_n`: VREF / D- (inverted in the RTL) | LVDS25 in | VREF, D- direct |
+| 3 / 9 | B11 / B10 | H8 / H7 | `term_dp` / `term_dn`: HS termination | LVCMOS33 | 36R to D+ / D- |
+
+```elixir
+# the board on J6
+config :elixir_hls,
+  block_options: [
+    {EHLS.USBHost, phy: "soft", pins: [dx_p: "j6:0", dx_n: "j6:4", cmpdp_p: "j6:1", cmpdp_n: "j6:5",
+                                       cmpdm_p: "j6:3", cmpdm_n: "j6:7", term_dp: "j6:2", term_dn: "j6:6"]}
+  ]
+```
+
+On the board besides: VREF ≈ 130 mV (1.8k / 75R from 3.3 V, 1 µF + 0.1 µF), 15k pull-downs on
+D+ / D- (the host's), ESD protection with low capacitance, and VBUS 5 V for the device (from the
+Dock's 5 V, with a fuse; a PMOD has only 3.3 V).
+
+The PHY's clocks are `usbphy_pclk` (120 MHz) and `usbphy_clk60` (60 MHz, the host's clock) in the
+timing report, constrained by the package. With the PHY on J4 the RPi display keeps J6 (its
+default) and I2S J5.
 
 The host before this package, in Python (LiteX) with hand-written Verilog and the C driver, including the
 soft PHY's placement, is at the tag v0.2.0.

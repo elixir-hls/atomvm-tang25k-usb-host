@@ -1,13 +1,24 @@
 defmodule EHLS.USBHost do
   @moduledoc """
-  USB 2.0 high-speed host for elixir-hls / atomvm-tang25k-hls (`EHLS.Blocks`), on a USB3300 ULPI PHY, written in
-  elixir-hls: the package's circuits on its pads. Each block's module (lib/, beside this one) places its own step on the
+  USB 2.0 high-speed host for elixir-hls / atomvm-tang25k-hls (`EHLS.Blocks`), on a USB3300 ULPI PHY or the soft PHY,
+  written in elixir-hls: the package's circuits on its pads. Each block's module (lib/, beside this one) places its own step on the
   package's wires on the ULPI clock; `EHLS.USBHost.Control` has the CPU's registers and the crossings between the
   clocks. The domain :ulpi is reset by the CPU's ctrl (the PHY's reset) and the SoC's reset, released on the ULPI
   clock (the PHY stops that clock while it is in reset).
 
       use EHLS, blocks: [EHLS.USBHost]                           # USB3300 on J4 / J5
       use EHLS, blocks: [{EHLS.USBHost, pins: [stp: "j4:0"]}]   # other pins than the defaults
+
+      config :elixir_hls, block_options: [{EHLS.USBHost, phy: "soft"}]   # the soft PHY on J4 (config/config.exs)
+
+  `phy:` is `"ulpi"` (the default, a USB3300) or `"soft"`: a USB 2.0 HS PHY in the FPGA (no PHY chip; the pins, a
+  few resistors and two LVDS comparators), its Gowin primitives in Verilog (gateware/rtl/softphy/, the package's
+  `verilog/1`), its link `EHLS.USBHost.UTMILink`, its clock (`ulpi_clk`) the PHY's clk60. The PHY chooses the
+  circuits, so `phy:` is an option of the build (`config :elixir_hls, block_options:`, which the circuits are compiled
+  with), not of `use EHLS`. `pins:` names the chosen PHY's signals: for `"ulpi"` clk, data, dir, nxt, stp, rst; for `"soft"` dx_p / dx_n (D+ / D- through 100R, an LVCMOS33D pair), cmpdp_p / cmpdp_n (the D+
+  comparator: D+ / VREF, LVDS25), cmpdm_p / cmpdm_n (the D- comparator: VREF / D-), term_dp / term_dn (the 36R
+  terminations). Each pair must be a differential pair of the FPGA (P / N) in a 3.3 V bank. The driver is the same
+  for both.
 
     * `usb_bulk_in()`: source, the payload of a continuous bulk IN, one byte per word (a device driver, e.g.
       atomvm-tang25k-rtlsdr, sets up the device and starts the engine). The engine waits while the pipeline is
@@ -38,6 +49,43 @@ defmodule EHLS.USBHost do
     # J5-5 L5 (the module pulls it down: it may be left unconnected)
     rst: "j5:3"
   }
+
+  # the soft PHY on Dock J4: j4:0..7 = G11 D11 B11 C11 G10 D10 B10 C10, its pairs at the same PMOD positions
+  @soft_pins %{
+    # PMOD 1 / 7: through 100R to D+ / D-
+    dx_p: "j4:0", dx_n: "j4:4",
+    # PMOD 2 / 8: D+ / VREF
+    cmpdp_p: "j4:1", cmpdp_n: "j4:5",
+    # PMOD 4 / 10: VREF / D-
+    cmpdm_p: "j4:3", cmpdm_n: "j4:7",
+    # PMOD 3 / 9: the 36R terminations
+    term_dp: "j4:2", term_dn: "j4:6"
+  }
+
+  # the soft PHY's Verilog (gateware/rtl/softphy/), the package first
+  @softphy Enum.map(~w(usb_pkg.sv usb_phy_rx.sv usb_phy_tx.sv usb_phy.sv bit_gearbox.sv usb_cdr.v usb_phy_gowin_sl.v
+                       pll_usb60.v pll_hs960.v softphy_utmi.v),
+                    &Path.expand("../gateware/rtl/softphy/#{&1}", __DIR__))
+  for path <- @softphy, do: @external_resource path
+
+  # its clocks (the PLL's 960 / 480 MHz, the two CLKDIVs: pclk 120 MHz, clk60 60 MHz) as one asynchronous group; the
+  # CLKDIVs leave reset up to one 480 MHz period apart: 2.1 ns setup uncertainty between them (the author's
+  # timing_sl.sdc)
+  @softphy_sdc [
+    "create_clock -name usbphy_f960 -period 1.0417 -waveform {0 0.5208} [get_pins {{instance}/u_pll_os/PLLA_inst/CLKOUT0}]",
+    "create_clock -name usbphy_f480 -period 2.0833 -waveform {0 1.0417} [get_pins {{instance}/u_pll_os/PLLA_inst/CLKOUT1}]",
+    "create_clock -name usbphy_pclk -period 8.3333 -waveform {0 4.1667} [get_pins {{instance}/u_phy/u_clkdiv_p/CLKOUT}]",
+    "create_clock -name usbphy_clk60 -period 16.6667 -waveform {0 8.3333} [get_pins {{instance}/u_phy/u_clkdiv_60/CLKOUT}]",
+    "set_clock_groups -asynchronous -group [get_clocks {usbphy_f960 usbphy_f480 usbphy_pclk usbphy_clk60}]",
+    "set_false_path -from [get_clocks {usbphy_pclk}] -to [get_clocks {usbphy_f960 usbphy_f480}]",
+    "set_clock_uncertainty -setup -from [get_clocks {usbphy_clk60}] -to [get_clocks {usbphy_pclk}] 2.1",
+    "set_clock_uncertainty -setup -from [get_clocks {usbphy_pclk}] -to [get_clocks {usbphy_clk60}] 2.1"
+  ]
+
+  # the UTMI between the soft PHY (its Verilog) and its link, on the PHY's clk60
+  @utmi %{utmi_data_out: 8, utmi_txvalid: 1, utmi_txready: 1, utmi_data_in: 8, utmi_rxactive: 1, utmi_rxvalid: 1,
+          utmi_rxerror: 1, utmi_linestate: 2, utmi_opmode: 2, utmi_xcvrselect: 2, utmi_termselect: 1,
+          utmi_phy_reset: 1}
 
   # USB3300 DS Table 6.2 + 0.5 ns skew allowance (ns): the PHY's clock-to-out 2..5, its setup 5, hold 0
   @inputs [clock: :ulpi_clk, min: 1.5, max: 5.5]
@@ -87,23 +135,44 @@ defmodule EHLS.USBHost do
   @impl true
   def peripherals, do: []
 
+  # The PHY's circuits (its link) are chosen as the circuit modules are compiled: by the build's block options
+  # (config :elixir_hls, block_options), as this module is compiled too. The options of `use EHLS` reach the
+  # package's endpoints and Verilog, not those compiles: endpoints/1 refuses a phy: the circuits were not built for.
+  [{_, build_options}] = EHLS.Blocks.configured([{__MODULE__, []}], __ENV__)
+  @circuit_phy Keyword.get(build_options, :phy, "ulpi")
+
+  @doc false
+  # a circuit module's definstances for one PHY only (the options of the build, as the module is compiled)
+  defmacro on_phy(phy, do: block) do
+    if circuit_phy(__CALLER__) == phy, do: block
+  end
+
+  @doc false
+  def circuit_phy(caller) do
+    [{__MODULE__, options}] = EHLS.Blocks.configured([{__MODULE__, []}], caller)
+    phy(options)
+  end
+
   @impl true
   def circuits,
-    do: [EHLS.USBHost.ULPILink, EHLS.USBHost.TxMux, EHLS.USBHost.HSChirp, EHLS.USBHost.SOF, EHLS.USBHost.XactArb,
+    do: [EHLS.USBHost.ULPILink, EHLS.USBHost.UTMILink, EHLS.USBHost.TxMux, EHLS.USBHost.HSChirp, EHLS.USBHost.SOF, EHLS.USBHost.XactArb,
          EHLS.USBHost.Xact, EHLS.USBHost.BulkIn, EHLS.USBHost.Bufs, EHLS.USBHost.Control]
 
   @impl true
-  def endpoints(options) do
-    pins = pins(options)
+  def endpoints(options), do: endpoints(options, @circuit_phy)
 
-    %{
-      # the pads
-      ulpi_clk: {:clock, pins.clk, 16.667},
-      dir: {:pins, :in, pins.dir, timing: @inputs},
-      nxt: {:pins, :in, pins.nxt, timing: @inputs},
-      data: {:bus, pins.data, enable: :data_oe, timing: @inputs ++ Keyword.take(@outputs, [:setup, :hold])},
-      stp: {:pins, :out, pins.stp, timing: @outputs},
-      rst: {:pins, :out, pins.rst},
+  @doc false
+  # (circuit_phy: the PHY the package's circuits were compiled for)
+  def endpoints(options, circuit_phy) do
+    if phy(options) != circuit_phy do
+      raise ArgumentError,
+            "EHLS.USBHost: phy: #{inspect(phy(options))}, but the package's circuits were compiled for " <>
+              "#{inspect(circuit_phy)}: the PHY is a build option, " <>
+              "config :elixir_hls, block_options: [{EHLS.USBHost, phy: #{inspect(phy(options))}}]"
+    end
+
+    pads(phy(options), pins(options))
+    |> Map.merge(%{
       # the registers (the C's CSR_USBH_*)
       ctrl: {:register, :w, 1},
       reg_cmd: {:register, :w, 32, written: :reg_go},
@@ -133,18 +202,85 @@ defmodule EHLS.USBHost do
       rx_buf: {:memory, :r, :u8, 512, at: 0x800},
       # the bulk IN payload, taken as the pipeline can
       usb_bulk_in: {:source, :u8, buffer: 1024, ready: :iq_ready}
-    }
+    })
     |> Map.merge(Map.new(@wires, fn {name, width} -> {name, {:wire, width}} end))
   end
 
-  # the pins: the defaults with the application's (pins: [signal: pins])
-  defp pins(options) do
-    for {key, _} <- options, key != :pins,
-        do: raise(ArgumentError, "EHLS.USBHost: unknown option #{inspect(key)} (pins)")
+  # the USB3300's pads, its clock the PHY's CLKOUT
+  defp pads("ulpi", pins) do
+    %{
+      ulpi_clk: {:clock, pins.clk, 16.667},
+      dir: {:pins, :in, pins.dir, timing: @inputs},
+      nxt: {:pins, :in, pins.nxt, timing: @inputs},
+      data: {:bus, pins.data, enable: :data_oe, timing: @inputs ++ Keyword.take(@outputs, [:setup, :hold])},
+      stp: {:pins, :out, pins.stp, timing: @outputs},
+      rst: {:pins, :out, pins.rst}
+    }
+  end
 
-    Enum.reduce(options[:pins] || [], @pins, fn {signal, pins}, acc ->
+  # the soft PHY's pads (its Verilog's, as softphy.py had them), the UTMI to its link, the clock: its clk60
+  defp pads("soft", pins) do
+    pair = [pull: :none, vccio: "3.3", diff_termination: :off]
+
+    %{
+      ulpi_clk: {:clock, :module, 16.667},
+      dx: {:pads, [p: pins.dx_p, n: pins.dx_n], [io_standard: "LVCMOS33D", drive: 8] ++ pair},
+      cmpdp: {:pads, [p: pins.cmpdp_p, n: pins.cmpdp_n], [io_standard: "LVDS25"] ++ pair},
+      cmpdm: {:pads, [p: pins.cmpdm_p, n: pins.cmpdm_n], [io_standard: "LVDS25"] ++ pair},
+      term: {:pads, [dp: pins.term_dp, dn: pins.term_dn], io_standard: "LVCMOS33", pull: :none, drive: 8, vccio: "3.3"}
+    }
+    |> Map.merge(Map.new(@utmi, fn {name, width} -> {name, {:wire, width}} end))
+  end
+
+  @impl true
+  def verilog(options) do
+    case phy(options) do
+      "ulpi" ->
+        %{}
+
+      "soft" ->
+        out = fn wire -> {:out, wire, clock: :ulpi_clk} end
+
+        %{softphy: %{
+            module: "softphy_utmi",
+            sources: @softphy,
+            ports: %{
+              clk_ref: {:in, {:clock, :board, 50_000_000}},
+              clk60_o: {:out, :ulpi_clk},
+              usb_dx_p: {:inout, {:pads, :dx, :p}}, usb_dx_n: {:inout, {:pads, :dx, :n}},
+              usb_cmpdp_p: {:in, {:pads, :cmpdp, :p}}, usb_cmpdp_n: {:in, {:pads, :cmpdp, :n}},
+              usb_cmpdm_p: {:in, {:pads, :cmpdm, :p}}, usb_cmpdm_n: {:in, {:pads, :cmpdm, :n}},
+              usb_term_dp: {:inout, {:pads, :term, :dp}}, usb_term_dn: {:inout, {:pads, :term, :dn}},
+              utmi_data_out: {:in, :utmi_data_out}, utmi_txvalid: {:in, :utmi_txvalid},
+              utmi_txready: out.(:utmi_txready), utmi_data_in: out.(:utmi_data_in),
+              utmi_rxactive: out.(:utmi_rxactive), utmi_rxvalid: out.(:utmi_rxvalid),
+              utmi_rxerror: out.(:utmi_rxerror), utmi_linestate: out.(:utmi_linestate),
+              utmi_opmode: {:in, :utmi_opmode}, utmi_xcvrselect: {:in, :utmi_xcvrselect},
+              utmi_termselect: {:in, :utmi_termselect}, phy_reset: {:in, :utmi_phy_reset}
+            },
+            sdc: @softphy_sdc
+          }}
+    end
+  end
+
+  defp phy(options) do
+    for {key, _} <- options, key not in [:pins, :phy],
+        do: raise(ArgumentError, "EHLS.USBHost: unknown option #{inspect(key)} (phy, pins)")
+
+    case Keyword.get(options, :phy, "ulpi") do
+      phy when phy in ["ulpi", "soft"] -> phy
+      other -> raise ArgumentError, "EHLS.USBHost: phy: is \"ulpi\" (a USB3300) or \"soft\" (the soft PHY), got #{inspect(other)}"
+    end
+  end
+
+  # the pins: the chosen PHY's defaults with the application's (pins: [signal: pins])
+  defp pins(options) do
+    defaults = if phy(options) == "soft", do: @soft_pins, else: @pins
+
+    Enum.reduce(options[:pins] || [], defaults, fn {signal, pins}, acc ->
       unless Map.has_key?(acc, signal),
-        do: raise(ArgumentError, "EHLS.USBHost: unknown pin #{inspect(signal)} (#{Enum.map_join(Map.keys(@pins), ", ", &inspect/1)})")
+        do: raise(ArgumentError, "EHLS.USBHost: unknown pin #{inspect(signal)} for phy: #{inspect(phy(options))} " <>
+                                 "(#{Enum.map_join(Enum.sort(Map.keys(defaults)), ", ", &inspect/1)})")
 
       Map.put(acc, signal, if(signal == :data and is_binary(pins), do: String.split(pins), else: pins))
     end)

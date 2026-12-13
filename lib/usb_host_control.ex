@@ -26,6 +26,7 @@ defmodule EHLS.USBHost.Control do
   #
   # The PHY's RESET pin is ctrl, as written; the domain :ulpi of the blocks is reset by it too.
   use EHLS, blocks: [EHLS.USBHost]
+  require EHLS.USBHost
 
   # the number of the CPU's writes of a command register, the new one in the cycle of the write
   defhls issue(go :: u1, n :: u16) :: {u16, u16} do
@@ -228,8 +229,11 @@ defmodule EHLS.USBHost.Control do
   # bulk_err: errs[15:0], dups[31:16]
   defhls bulk_err({errs, dups} :: {u16, u16}) :: u32, do: errs ||| (dups <<< 16)
 
-  definstance phy_reset, on: :fpga do
-    input(:ctrl) |> output(:rst)
+  # the USB3300's RESET pin (the soft PHY's reset comes from its link)
+  EHLS.USBHost.on_phy "ulpi" do
+    definstance phy_reset, on: :fpga do
+      input(:ctrl) |> output(:rst)
+    end
   end
 
   definstance register_access, on: :fpga do
