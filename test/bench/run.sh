@@ -1,8 +1,8 @@
 #!/bin/sh
 # The whole host on a ULPI PHY model, as the driver (lib/usb_host_driver.ex) drives it (tb_host_bench.v):
-#   ELIXIR_HLS=<elixir-hls checkout> CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh
+#   CIRCT_BIN=<CIRCT bin directory> sh test/bench/run.sh   (ELIXIR_HLS=<elixir-hls checkout>: with that checkout)
 # Builds the package EHLS.USBHost (lib/) as a SoC without a CPU with elixir-hls' mix ehls.verilog --soc, from the
-# package's own Mix project (ELIXIR_HLS: elixir_hls 0.1.0 has no --soc, so a checkout until the next release), its system clock nominally
+# package's own Mix project (elixir_hls 0.2 or later), its system clock nominally
 # 100 kHz so that a "second" (ulpi_freq) is 100000 clocks, 2 ms of the testbench's 50 MHz. Then runs the steps
 # (iverilog 12, about 3 minutes) and compares what it read and what the device saw with expected.log. Needs what
 # mix ehls.verilog needs (CIRCT, python3 with LiteX). (The hand-written host it replaced, checked against the same

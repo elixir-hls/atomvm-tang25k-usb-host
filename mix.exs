@@ -4,7 +4,7 @@ defmodule AtomVMTang25KUSBHost.MixProject do
   def project do
     [
       app: :atomvm_tang25k_usb_host,
-      version: "0.1.0",
+      version: "0.3.0",
       elixir: "~> 1.18",
       elixirc_paths: if(Mix.env() == :test, do: ["lib", "test/support"], else: ["lib"]),
       deps: deps(),
@@ -12,7 +12,7 @@ defmodule AtomVMTang25KUSBHost.MixProject do
       package: [
         licenses: ["Apache-2.0"],
         links: %{"GitHub" => "https://github.com/elixir-hls/atomvm-tang25k-usb-host"},
-        files: ~w(docs gateware lib mix.exs README.md LICENSE),
+        files: ~w(docs gateware lib mix.exs README.md CHANGELOG.md LICENSE),
         exclude_patterns: [~r/__pycache__/, ~r/\.pyc$/]
       ]
     ]
@@ -23,7 +23,7 @@ defmodule AtomVMTang25KUSBHost.MixProject do
   defp deps do
     [
       # ELIXIR_HLS=<elixir-hls checkout>: that checkout instead of the release (for the tests before one)
-      if(path = System.get_env("ELIXIR_HLS"), do: {:elixir_hls, path: path}, else: {:elixir_hls, "~> 0.1"})
+      if(path = System.get_env("ELIXIR_HLS"), do: {:elixir_hls, path: path}, else: {:elixir_hls, "~> 0.2"})
     ]
   end
 end
