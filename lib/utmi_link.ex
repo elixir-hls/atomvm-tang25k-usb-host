@@ -19,8 +19,11 @@ defmodule EHLS.USBHost.UTMILink do
   Transmit: the client's bytes go through an 8-entry FIFO, so `tx_ack` does not depend on the PHY's TxReady. Byte 0
   is the TXCMD: `0x40 ||| pid` becomes the PID byte `{~pid, pid}`; `0x40` alone (NOPID, the chirp) is dropped and
   the data go out as they are (OpMode RAW is set through Function Control). The UTMI packet starts once the FIFO
-  holds 3 bytes or the last one; `tx_done` pulses when the PHY took the last byte, then no packet starts for 18
+  holds 3 bytes or the last one. A TXCMD is not taken while the PHY receives (RxActive), as the ULPI link waits while
+  the PHY holds the bus (DIR) and the blocks count on it. `tx_done` pulses when the PHY took the last byte, then no packet starts for 18
   clocks (the inter-packet gap, as the ULPI link's). `tx_abort` never pulses.
+
+  Not as `utmi_host_link.v`: the TXCMD waits for RxActive low.
 
   Not as on the USB3300: no HostDisconnect in the RX CMD (and no LineState change in HS operation), USB Interrupt
   Status reads VbusValid / SessValid always, `tx_done` comes before the PHY's EOP, and a register request while one
@@ -237,7 +240,8 @@ defmodule EHLS.USBHost.UTMILink do
     tx_ack =
       cond do
         rst == 1 or tx_valid == 0 -> 0
-        cmd == 1 and in_pkt == 0 and u_on == 0 and gap == 0 and count == 0 -> 1
+        # (not while the PHY receives: as the ULPI link, which waits while the PHY holds the bus with DIR)
+        cmd == 1 and in_pkt == 0 and u_on == 0 and gap == 0 and count == 0 and rxactive == 0 -> 1
         cmd == 0 and in_pkt == 1 and count < 7 -> 1
         true -> 0
       end
