@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-15)
 
 Needs elixir_hls 0.2. The host written in elixir-hls, with no Python and no hand-written RTL but the soft PHY's.
 
