@@ -1,3 +1,0 @@
-%{
-  "elixir_hls": {:hex, :elixir_hls, "0.2.0", "c485e16c0e680503b4865a010551961a09e3a0bc24340e6cb1acb56d46cc360e", [:mix], [], "hexpm", "b1a60ccbf4b1f7cec190b67bc6279cf484d5a74fa8a2e7c5009af6ae238ef4d8"},
-}
