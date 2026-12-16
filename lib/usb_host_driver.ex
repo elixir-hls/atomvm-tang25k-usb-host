@@ -7,7 +7,7 @@ defmodule EHLS.USBHost.Driver do
       reset with the high-speed handshake, the recovery with SOF running, the retry with VBUS off after a reset
       without a chirp);
     * control transfers: `EHLS.USBHost.Ctrl.ctrl_transfer` called here (ctrl_step with the waiting for the engine's
-      answers and the package's microframe count, one instance), its transactions written to the package;
+      answers and the package's microframe count), its transactions written to the package;
     * enumeration (directly or behind a USB 2.0 hub) and the routes of the addresses;
     * the bulk IN engine's registers, `debug/0`.
 
@@ -297,11 +297,6 @@ defmodule EHLS.USBHost.Driver do
 
   defp route(s, addr), do: Map.get(s.routes, addr, {0, 0, 0, 0})
 
-  # the package's registers: as the build has the transfer (its C on the board); another module (a test's model): the
-  # transfer as Elixir, through it
-  defp transfer_opts(%{hw: EHLS.USBHost.HW}), do: []
-  defp transfer_opts(s), do: [hw: s.hw]
-
   defp set_route(s, addr, route), do: %{s | routes: Map.put(s.routes, addr, route)}
 
   defp ctrl_in(s, addr, setup, len) do
@@ -312,13 +307,13 @@ defmodule EHLS.USBHost.Driver do
   end
 
   # {:ok, bytes, stage, pid} or {:error, {errno, stage, pid}}: the transfer as one call (EHLS.USBHost.Ctrl's
-  # ctrl_transfer: ctrl_step with the waiting for the engine and the microframes, as one instance)
+  # ctrl_transfer: ctrl_step with the waiting for the engine and the microframes)
   def ctrl(s, dir, addr, setup, len, data) do
     {mps0, hub, port, ls} = route(s, addr)
     s.hw.tx_write(0, setup <> data)
     d = if dir == :in, do: 1, else: 0
     {status, count, stage, last_pid, _flags, _naks, _errors} =
-      Ctrl.ctrl_transfer({d, addr, len, mps0, hub, port, ls}, transfer_opts(s))
+      Ctrl.ctrl_transfer({d, addr, len, mps0, hub, port, ls}, s.hw)
 
     case status do
       0 -> {:ok, count, stage, last_pid}
