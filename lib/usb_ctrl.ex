@@ -215,11 +215,11 @@ defmodule EHLS.USBHost.Ctrl do
       lp3, lf3}}
   end
 
-  # ---- the transfer as one instance: the driver's waiting around ctrl_step, a step of its own ----
+  # ---- the whole transfer: the driver's waiting around ctrl_step ----
   #
-  # ctrl_transfer(req) runs a whole control transfer in the caller (EHLS.CpuLoop; on the board one generated C call
-  # when its loop is there): the request {dir, addr, len, mps0, hub, port, ls}, then a sample {now, xfer_stat,
-  # uframe} each round (the CPU's time in ms first). xfer_loop takes them as the driver's loop did:
+  # ctrl_transfer(req, hw) runs a whole control transfer in the caller (on the board C, in the driver's C): the request
+  # {dir, addr, len, mps0, hub, port, ls}, then a sample {xfer_stat, uframe, now} each round. xfer_loop takes them as
+  # the driver's loop did:
   #
   #   * the first sample: uframe's base, the request through ctrl_step;
   #   * a transaction out: xfer_stat done (its done bit is the answer to the last xfer_cmd written): the microframes
@@ -313,33 +313,59 @@ defmodule EHLS.USBHost.Ctrl do
     {action, {cst2, route2, req2, phase2, last2, deadline2, reads2}}
   end
 
-  defhls xact?({act, _xact, _reply} :: {u2, {u2, u7, u1, u10, u9, u23}, {u3, u16, u2, u8, u6, u16, u8}}) :: u1,
-    do: if(act == 1, do: 1, else: 0)
-
-  defhls reply?({act, _xact, _reply} :: {u2, {u2, u7, u1, u10, u9, u23}, {u3, u16, u2, u8, u6, u16, u8}}) :: u1,
-    do: if(act == 2, do: 1, else: 0)
-
   # the transaction into xfer_split, xfer_off, xfer_cmd (kind[1:0], data1[2], addr[14:8], len[25:16]), in that order
   defhls xact_regs({_act, {kind, addr, data1, len, off, split}, _reply} ::
                      {u2, {u2, u7, u1, u10, u9, u23}, {u3, u16, u2, u8, u6, u16, u8}}) :: {u23, u9, u32},
     do: {split, off, kind ||| (data1 <<< 2) ||| (addr <<< 8) ||| (len <<< 16)}
 
-  defhls reply_of({_act, _xact, reply} :: {u2, {u2, u7, u1, u10, u9, u23}, {u3, u16, u2, u8, u6, u16, u8}}) ::
-           {u3, u16, u2, u8, u6, u16, u8},
-         do: reply
+  @loop_init {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0}, 0, 0, 0, 0}
 
   @doc """
-  A control transfer, `ctrl_transfer({dir, addr, len, mps0, hub, port, ls}, hw: module)`: the SETUP packet (and an
-  OUT's data) in `tx_buf` before, an IN's data in `rx_buf` after; answers ctrl_step's reply `{status, count, stage,
+  A control transfer, `ctrl_transfer({dir, addr, len, mps0, hub, port, ls}, hw)`: the SETUP packet (and an OUT's
+  data) in `tx_buf` before, an IN's data in `rx_buf` after; answers ctrl_step's reply `{status, count, stage,
   last_pid, last_flags, naks, errors}`, status 5 a timeout (no answer of the engine, or no microframe, for 2 ms).
-  """
-  definstance ctrl_transfer(req), on: :nif do
-    actions =
-      [req |> map(&req_event/1), poll({input(:xfer_stat), input(:uframe), now_ms()}) |> map(&sample_event/1)]
-      |> merge()
-      |> transform({{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0}, 0, 0, 0, 0}, &xfer_loop/2)
+  `hw` reads and writes the package's registers (`EHLS.USBHost.HW`, or a test's model).
 
-    actions |> filter(&xact?/1) |> map(&xact_regs/1) |> output([:xfer_split, :xfer_off, :xfer_cmd])
-    actions |> filter(&reply?/1) |> map(&reply_of/1)
+  Each round takes a sample through `xfer_loop` (the first round the request before it), writes the round's
+  transactions into `xfer_split`, `xfer_off`, `xfer_cmd` and ends at the first reply. Plain recursion and matches
+  only, so that in the driver's C the whole loop stays C.
+  """
+  def ctrl_transfer(req, hw) do
+    {first, st} = xfer_loop(req_event(req), @loop_init)
+    {second, st} = xfer_loop(sample_event(sample(hw)), st)
+    write_xact(first, hw)
+    write_xact(second, hw)
+
+    case {first, second} do
+      {{2, _, reply}, _} -> reply
+      {_, {2, _, reply}} -> reply
+      _ -> transfer_rounds(st, hw)
+    end
   end
+
+  defp transfer_rounds(st, hw) do
+    {action, st} = xfer_loop(sample_event(sample(hw)), st)
+    write_xact(action, hw)
+
+    case action do
+      {2, _, reply} -> reply
+      _ -> transfer_rounds(st, hw)
+    end
+  end
+
+  # xfer_stat and uframe read first, the time after them
+  defp sample(hw) do
+    stat = hw.read(:xfer_stat)
+    uf = hw.read(:uframe)
+    {stat, uf, hw.now_ms() &&& 0xFFFFFFFF}
+  end
+
+  defp write_xact({1, _, _} = action, hw) do
+    {split, off, cmd} = xact_regs(action)
+    hw.write(:xfer_split, split)
+    hw.write(:xfer_off, off)
+    hw.write(:xfer_cmd, cmd)
+  end
+
+  defp write_xact(_action, _hw), do: :ok
 end

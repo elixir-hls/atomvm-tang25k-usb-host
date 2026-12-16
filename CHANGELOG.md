@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The control transfer as a plain function, `EHLS.USBHost.Ctrl.ctrl_transfer(req, hw)`, in place of the loop
+  instance (elixir-hls removes loop instances); C inside the driver's C on the board (#35).
+
 ## 0.3.0 (2026-12-15)
 
 Needs elixir_hls 0.2. The host written in elixir-hls, with no Python and no hand-written RTL but the soft PHY's.
