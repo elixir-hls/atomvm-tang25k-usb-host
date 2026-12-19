@@ -3,7 +3,7 @@
 ## Unreleased
 
 - The commands and their answers cross between :sys and the ULPI clock as snapshots, not event FIFOs; with
-  elixir-hls' snapshot as a handshake (elixir-hls-dev#243) the host alone takes about 2,500 LUTs and 2,900 registers
+  elixir-hls' snapshot as a handshake (elixir-hls-dev#243) the host alone takes about 2,700 LUTs and 2,900 registers
   instead of 4,400 and 6,000 (#38).
 
 ## 0.3.0 (2026-12-15)

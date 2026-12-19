@@ -10,7 +10,8 @@ defmodule EHLS.USBHost.Control do
   #     takes the first pair it sees as the baseline, not as a command, so that one under way in that reset, or
   #     written while it is held there, is never done (the CPU's wait gives up); none runs again.
   #     The CPU sends one command of a kind at a time and waits for it to be done (or gives up) before the next: one
-  #     written before the previous has started replaces it, and the number wraps after 65,536 commands.
+  #     written before the previous has started replaces it, and the number wraps after 65,536 commands. Commands of
+  #     different registers keep their order only where they cross in one word (sof_ctrl with reset_cmd).
   #     xfer_split and xfer_off count as written with xfer_cmd;
   #   * the bus reset (reset_cmd: SE0's time, then the time from the chirp's end to high speed, in us), a step on the
   #     ULPI clock with deadlines the CPU cannot keep: the host's chirp armed, SE0 (Function Control 0x50), the chirp
@@ -108,8 +109,8 @@ defmodule EHLS.USBHost.Control do
 
   # the CPU's transaction (xfer_cmd: kind[1:0], data1[2], endp[7:4], addr[14:8], len[25:16]; xfer_split and
   # xfer_off as they were then, in split): {cmd, split, n} runs as a register access does (a new n, the first one
-  # the baseline), kept from its start; answered at the arbiter's cpu_done with {1, n, rx_len, flags, pid}. Outputs, registered: {cpu_start,
-  # kind, addr, endp, data1, len, split, off, answer}
+  # the baseline), kept from its start; answered at the arbiter's cpu_done with {1, n, rx_len, flags, pid}.
+  # Outputs, registered: {cpu_start, kind, addr, endp, data1, len, split, off, answer}
   defhls xfer_engine({{cmd, split, n}, done, pid, flags, rx_len} :: {{u32, u32, u16}, u1, u8, u6, u10},
                      {armed, busy, cur, kept, kept_split, answer} :: {u1, u1, u16, u32, u32, u41}) ::
            {{u1, u2, u7, u4, u1, u10, u23, u9, u41}, {u1, u1, u16, u32, u32, u41}} do
@@ -145,18 +146,18 @@ defmodule EHLS.USBHost.Control do
   end
 
   # the bus reset, the chirp's arming, the SOF on and off, its frame number, on the ULPI clock. Inputs: chirp_ctrl's
-  # fields; {frame, n} of sof_frame; sof_ctrl {on, n}, taken when n is new and no bus reset is under way;
-  # reset_cmd {cmd, n} (SE0's time [15:0], the time after the chirp [31:16], in us), run when n is new and no bus
-  # reset is under way (one written meanwhile waits, the newest), answered at its end with {1, n} (the first n of
-  # each after the reset is the baseline, armed); seq_done of
-  # the register access; f_valid, an SOF offered to the link or being sent. The phases: 0 idle, 1 SE0 asked for
-  # (chirp armed) once no SOF is offered or sent (SOF is off from the start), 2 SE0 (chirp armed), 3 the chirp
-  # disarmed, 4 high speed asked for; at its end SOF on and frame 0 loaded (SOF was off throughout). A frame the CPU
-  # writes is loaded when no SOF is offered or sent (its bytes are the frame register's); one written during a bus
-  # reset is replaced by its frame 0. Outputs: {chirp_arm, min_pairs, seg_len, sof_en, frame_load, frame_init,
-  # seq_req, seq_addr, seq_wdata, resetting, answer}
-  defhls bus_step({{arm, pairs, seg}, {frame, fnum}, {sof_on, sn}, {c, rn}, seq_done, f_valid} ::
-                    {{u1, u3, u16}, {u11, u16}, {u1, u16}, {u32, u16}, u1, u1},
+  # fields; {frame, n} of sof_frame; {sof_ctrl, n, reset_cmd, m} (one word, so that the two are seen in the order
+  # written): sof_ctrl taken when n is new and no bus reset is under way (one written after a reset_cmd seen in the
+  # same step is not); reset_cmd (SE0's time [15:0], the time after the chirp [31:16], in us), run when m is new and
+  # no bus reset is under way (one written meanwhile waits, the newest), answered at its end with {1, m} (the first n
+  # and m after the reset are the baseline, armed); seq_done of the register access; f_valid, an SOF offered to the
+  # link or being sent. The phases: 0 idle, 1 SE0 asked for (chirp armed) once no SOF is offered or sent (SOF is off
+  # from the start), 2 SE0 (chirp armed), 3 the chirp disarmed, 4 high speed asked for; at its end SOF on and frame 0
+  # loaded (SOF was off throughout). A frame the CPU writes is loaded when no SOF is offered or sent (its bytes are
+  # the frame register's); one written during a bus reset is replaced by its frame 0. Outputs: {chirp_arm, min_pairs,
+  # seg_len, sof_en, frame_load, frame_init, seq_req, seq_addr, seq_wdata, resetting, answer}
+  defhls bus_step({{arm, pairs, seg}, {frame, fnum}, {sof_on, sn, c, rn}, seq_done, f_valid} ::
+                    {{u1, u3, u16}, {u11, u16}, {u1, u16, u32, u16}, u1, u1},
                   {fsynced, flast, sof, phase, timer, tail, armed, sseen, cur, answer} ::
                     {u1, u16, u1, u3, u24, u24, u1, u16, u16, u17}) ::
            {{u1, u3, u16, u1, u1, u11, u1, u6, u8, u1, u17}, {u1, u16, u1, u3, u24, u24, u1, u16, u16, u17}} do
@@ -300,8 +301,8 @@ defmodule EHLS.USBHost.Control do
     bus =
       {input(:chirp_ctrl) |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot) |> chirp_fields(),
        {input(:sof_frame), frames} |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot),
-       {input(:sof_ctrl), sofs} |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot),
-       {input(:reset_cmd), resets} |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot),
+       # sof_ctrl and reset_cmd in one word: the step sees them in the order written
+       {input(:sof_ctrl), sofs, input(:reset_cmd), resets} |> to_clocked(:sys) |> cdc(:ulpi, mode: :snapshot),
        input(:seq_done, clock: :ulpi), input(:f_valid, clock: :ulpi)}
       |> to_clocked(:ulpi)
       |> transform({0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, &bus_step/2)
