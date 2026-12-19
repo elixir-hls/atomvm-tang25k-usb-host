@@ -4,7 +4,7 @@ defmodule AtomVMTang25KUSBHost.MixProject do
   def project do
     [
       app: :atomvm_tang25k_usb_host,
-      version: "0.3.0",
+      version: "0.3.1",
       elixir: "~> 1.18",
       elixirc_paths: if(Mix.env() == :test, do: ["lib", "test/support"], else: ["lib"]),
       deps: deps(),
@@ -23,7 +23,7 @@ defmodule AtomVMTang25KUSBHost.MixProject do
   defp deps do
     [
       # ELIXIR_HLS=<elixir-hls checkout>: that checkout instead of the release (for the tests before one)
-      if(path = System.get_env("ELIXIR_HLS"), do: {:elixir_hls, path: path}, else: {:elixir_hls, "~> 0.2"})
+      if(path = System.get_env("ELIXIR_HLS"), do: {:elixir_hls, path: path}, else: {:elixir_hls, "~> 0.2.1"})
     ]
   end
 end
