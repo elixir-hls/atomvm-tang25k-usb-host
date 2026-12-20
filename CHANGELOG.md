@@ -7,6 +7,8 @@ Needs elixir_hls 0.2.1.
 - The commands and their answers cross between :sys and the ULPI clock as snapshots, not event FIFOs; with
   elixir_hls 0.2.1's snapshot as a handshake the host alone takes about 2,700 LUTs and 2,900 registers
   instead of 4,400 and 6,000 (#38).
+- The control transfer as a plain function, `EHLS.USBHost.Ctrl.ctrl_transfer(req, hw)`, in place of the loop
+  instance (elixir-hls removes loop instances); C inside the driver's C on the board (#35).
 
 ## 0.3.0 (2026-12-15)
 
