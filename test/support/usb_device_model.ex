@@ -5,10 +5,12 @@ defmodule USBDeviceModel do
   #
   # Options (faults): :desc the IN data stage's bytes (as many as wLength asks, up to its size); :mps0; :naks the
   # NAKs before each IN or OUT data packet; :lose_ack a list of IN data packets (0, 1, ...) whose ACK from the host
-  # is lost (the device sends the packet again); :stall_in the IN data packet answered STALL (always); :errors the
-  # transactions (counted from 0, any kind) answered with a timeout; :nak_forever; :nyet_out OUT data packets
-  # answered NYET; :hub {hub, port}: behind that hub's TT (a start-split taken, :nyets complete-splits NYET, then
-  # the answer), :tt_err complete-splits answered ERR (counted from 0).
+  # is lost (the device sends the packet again); :repeat_forever every IN data packet sent again (the host's ACK
+  # always lost); :stall_in the IN data packet answered STALL (always); :errors the transactions (counted from 0,
+  # any kind) answered with a timeout; :nak_forever; :nyet_out OUT data packets answered NYET; :status_data the
+  # bytes of the status IN of an OUT (a DATA1 with data, not a ZLP); :hub {hub, port}: behind that hub's TT (a
+  # start-split taken, :nyets complete-splits NYET, then the answer), :tt_err complete-splits answered ERR
+  # (counted from 0).
 
   @ack 0xD2
   @nak 0x5A
@@ -108,8 +110,9 @@ defmodule USBDeviceModel do
         if Bitwise.band(rt, 0x80) != 0 and dev.in_pos < wlength and not status_in?(dev) do
           data_in(dev)
         else
-          # the status stage of an OUT: a ZLP DATA1
-          {{@data1, 0, 0}, <<>>, dev}
+          # the status stage of an OUT: a ZLP DATA1 (or :status_data)
+          sd = dev.opts[:status_data] || <<>>
+          {{@data1, 0, byte_size(sd)}, sd, dev}
         end
 
       kind == 1 ->
@@ -153,12 +156,18 @@ defmodule USBDeviceModel do
         lost = dev.in_pkt in (dev.opts[:lose_ack] || [])
 
         dev =
-          if lost do
+          cond do
+            # the host's ACK always lost: the same packet each time
+            dev.opts[:repeat_forever] ->
+              dev
+
             # the host's ACK lost: the same packet next time
-            %{dev | opts: Map.update!(dev.opts, :lose_ack, &List.delete(&1, dev.in_pkt))}
-          else
-            %{dev | in_pos: dev.in_pos + max(n, 0), in_pkt: dev.in_pkt + 1, toggle: 1 - dev.toggle,
-              naks_left: dev.opts[:naks] || 0}
+            lost ->
+              %{dev | opts: Map.update!(dev.opts, :lose_ack, &List.delete(&1, dev.in_pkt))}
+
+            true ->
+              %{dev | in_pos: dev.in_pos + max(n, 0), in_pkt: dev.in_pkt + 1, toggle: 1 - dev.toggle,
+                naks_left: dev.opts[:naks] || 0}
           end
 
         {{pid, 0, byte_size(bytes)}, bytes, dev}
