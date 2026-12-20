@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (2026-12-20)
+
+Needs elixir_hls 0.3.0.
+
+- The control transfer as a plain function, `EHLS.USBHost.Ctrl.ctrl_transfer(req, hw)`, in place of the loop
+  instance (elixir-hls removes loop instances); C inside the driver's C on the board. On the board (FM radio) a
+  control transfer takes 11.8 ms and a tune 474 ms, against 9.2 ms and 448 ms with 0.3.1's loop instance (#35).
+- `HW` reads and writes registers by name, `runtime().reg_read(:hw_kernels.reg(@package, reg))`, without a cache of
+  their numbers: elixir_hls 0.3.0 resolves them in the build (elixir-hls-dev#250).
+
 ## 0.3.1 (2026-12-19)
 
 Needs elixir_hls 0.2.1.
@@ -7,8 +17,6 @@ Needs elixir_hls 0.2.1.
 - The commands and their answers cross between :sys and the ULPI clock as snapshots, not event FIFOs; with
   elixir_hls 0.2.1's snapshot as a handshake the host alone takes about 2,700 LUTs and 2,900 registers
   instead of 4,400 and 6,000 (#38).
-- The control transfer as a plain function, `EHLS.USBHost.Ctrl.ctrl_transfer(req, hw)`, in place of the loop
-  instance (elixir-hls removes loop instances); C inside the driver's C on the board (#35).
 
 ## 0.3.0 (2026-12-15)
 
