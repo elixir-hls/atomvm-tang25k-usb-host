@@ -71,12 +71,15 @@ module tb;
     wire [17:0] ub = {b_txready, b_rxactive, b_rxvalid, b_rxerror, b_data_in, b_ls, 3'b0, b_clk60};
     wire [3:0]  pa = {dxp_a, dxn_a, tdp_a, tdn_a};
     wire [3:0]  pb = {dxp_b, dxn_b, tdp_b, tdn_b};
+    // the serialiser's whole input (the pins show one of its 4 line bits a pclk) and the drivers' enables
+    wire [5:0]  sa = {a.u_phy.ser_bits, a.u_phy.tx_dx_oen, a.u_phy.se0_drv};
+    wire [5:0]  sb = {b.usbphy_ser_bits, b.usbphy_dx_oen, b.usbphy_se0_drv};
     always @(negedge pclk) if (armed) begin
         checks = checks + 1;
-        if (ua !== ub || pa !== pb) begin
+        if (ua !== ub || pa !== pb || sa !== sb) begin
             errors = errors + 1;
             if (errors <= 10)
-                $display("DIFF t=%0t ns utmi a=%b b=%b pins a=%b b=%b", $time / 1000, ua, ub, pa, pb);
+                $display("DIFF t=%0t ns utmi a=%b b=%b pins a=%b b=%b ser a=%b b=%b", $time / 1000, ua, ub, pa, pb, sa, sb);
         end
     end
 
@@ -270,7 +273,8 @@ module tb;
         #1000000;
         $display("seed %0d: %0d checks, %0d differences; a: rx %0d packets (%0d as sent), %0d bytes, %0d errors; device %0d packets, link %0d transmits",
                  seed0, checks, errors, rx_pkts, rx_match, rx_bytes, rx_errs, dev_pkts, tx_pkts);
-        if (errors == 0 && checks > 0) $display("PASS"); else $display("FAIL");
+        // (and traffic both ways: packets received as sent, the link's transmits)
+        if (errors == 0 && checks > 0 && rx_match > 0 && tx_pkts > 0) $display("PASS"); else $display("FAIL");
         $finish;
     end
 endmodule

@@ -30,8 +30,12 @@ defmodule EHLS.USBHost.SoftFront do
   while the driver is off, the driver enabled one word early and released one word late, and SE0 made by the
   termination pins (the dx pair drives J or K only).
 
-  The crossings to and from clk60 are `cdc(..., mode: :related)`: every clk60 edge is a pclk edge, and what clk60
-  reads changes only at the end of a `ph = 0` cycle, a whole pclk period before the clk60 edge that takes it.
+  The crossings to and from clk60 are `cdc(..., mode: :related)`: every clk60 edge is a pclk edge, and the two
+  dividers may leave reset up to 2.1 ns apart (one 480 MHz period), so no crossing relies on a hold on the edge they
+  share. What clk60 reads changes only at the end of a `ph = 0` cycle, a whole pclk period before the clk60 edge that
+  takes it (the XcvrSelect / TermSelect of the view mux in front of it change only with the mode, as in the
+  hand-written PHY); of the transmit word crossed into pclk only what the crossing took between two clk60 edges is
+  used (`serializer/2`).
   """
   use EHLS, blocks: [EHLS.USBHost]
   require EHLS.USBHost
@@ -306,13 +310,17 @@ defmodule EHLS.USBHost.SoftFront do
 
   # ---- transmit: the word of clk60 as two nibbles ----
   # input {ph, dp, dn, oe} (UsbPhy's 8 line bits, crossed); output {ser_bits, dx_oen, se0_drv, w_oe}
-  # state {w_dp, w_dn, w_oe, last_bit, oe_sh, se0_sh, dx_oen, se0_drv}
+  # state {{s_dp, s_dn, s_oe}, w_dp, w_dn, w_oe, last_bit, oe_sh, se0_sh, dx_oen, se0_drv}
+  # The crossed word (one pclk register, every edge) is used only as taken on the edge between two clk60 edges, a
+  # whole pclk after it changed: s takes it on the next edge (a clk60 edge) and w on the one after, as the
+  # hand-written PHY's w took its clk60 register. What the crossing takes on a clk60 edge is never used: the two
+  # dividers may leave reset up to 2.1 ns apart, too much for a hold on that edge.
   defhls serializer(
            {ph, x_dp, x_dn, x_oe} :: {u1, u8, u8, u1},
-           {w_dp, w_dn, w_oe, last_bit, oe_sh, se0_sh, dx_oen, se0_drv} ::
-             {u8, u8, u1, u1, u3, u3, u1, u1}
+           {{s_dp, s_dn, s_oe}, w_dp, w_dn, w_oe, last_bit, oe_sh, se0_sh, dx_oen, se0_drv} ::
+             {{u8, u8, u1}, u8, u8, u1, u1, u3, u3, u1, u1}
          ) ::
-           {{u4, u1, u1, u1}, {u8, u8, u1, u1, u3, u3, u1, u1}} do
+           {{u4, u1, u1, u1}, {{u8, u8, u1}, u8, u8, u1, u1, u3, u3, u1, u1}} do
     {tx_dp, tx_dn} = if ph == 1, do: {w_dp &&& 15, w_dn &&& 15}, else: {w_dp >>> 4, w_dn >>> 4}
 
     ser_bits =
@@ -325,10 +333,11 @@ defmodule EHLS.USBHost.SoftFront do
     w_se0 = if w_oe == 1 and (tx_dp ||| tx_dn) == 0, do: 1, else: 0
     # the driver on from one word before the line bits to one word after, off for SE0
     drive = oe_sh != 0 and (se0_sh >>> 1 &&& 1) == 0
-    {w1, n1, o1} = if ph == 0, do: {x_dp, x_dn, x_oe}, else: {w_dp, w_dn, w_oe}
+    s1 = if ph == 1, do: {x_dp, x_dn, x_oe}, else: {s_dp, s_dn, s_oe}
+    {w1, n1, o1} = if ph == 0, do: {s_dp, s_dn, s_oe}, else: {w_dp, w_dn, w_oe}
 
     {{ser_bits, dx_oen, se0_drv, w_oe},
-     {w1, n1, o1, if(w_oe == 1, do: tx_dp >>> 3, else: last_bit), (oe_sh <<< 1 ||| w_oe) &&& 7,
+     {s1, w1, n1, o1, if(w_oe == 1, do: tx_dp >>> 3, else: last_bit), (oe_sh <<< 1 ||| w_oe) &&& 7,
       (se0_sh <<< 1 ||| w_se0) &&& 7, if(drive, do: 0, else: 1), se0_sh >>> 1 &&& 1}}
   end
 
@@ -406,7 +415,7 @@ defmodule EHLS.USBHost.SoftFront do
        input(:usbphy_tx_dn, clock: :ulpi) |> cdc(:pclk, mode: :related),
        input(:usbphy_tx_oe, clock: :ulpi) |> cdc(:pclk, mode: :related)}
       |> to_clocked(:pclk)
-      |> transform({0, 0, 0, 0, 0, 0, 1, 0}, &serializer/2, output: :comb, reset: false)
+      |> transform({{0, 0, 0}, 0, 0, 0, 0, 0, 0, 1, 0}, &serializer/2, output: :comb, reset: false)
       |> output([:usbphy_ser_bits, :usbphy_dx_oen, :usbphy_se0_drv, :usbphy_w_oe])
     end
   end

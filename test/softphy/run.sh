@@ -1,7 +1,8 @@
 #!/bin/sh
 # The soft PHY of this checkout against the hand-written one of the tag v0.3.0, on the same line and link
 # (tb_softphy_compare.v, Icarus 12; the Gowin primitives and PLLs from prims_sim.v):
-#   sh test/softphy/run.sh [SEEDS] [HS_US] [FS_US]      (defaults 4 400 200; a few minutes a seed)
+#   sh test/softphy/run.sh [SEEDS] [HS_US] [FS_US]      (defaults 4 400 200; a few minutes a seed; the seeds go
+#   through the dividers' start-up skews: none, clk60 2 ns ahead, 2 ns behind)
 # The PHY circuits of this checkout (EHLS.USBHost.SoftFront / SoftLine) are written with mix ehls.verilog
 # --instance in a scratch project with phy: "soft" (elixir_hls from ELIXIR_HLS=<path> when set, else Hex), or
 # taken from EHLS_VERILOG=<dir> (softphy_*.v of an earlier run); softphy_gen_top.v connects them.
@@ -9,6 +10,7 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 SEEDS=${1:-4}; HS=${2:-400}; FS=${3:-200}
+[ "$SEEDS" -ge 1 ] || { echo "run.sh: no seeds"; exit 1; }
 if [ -n "$SOFTPHY_OUT" ]; then T=$SOFTPHY_OUT; mkdir -p "$T"; else T=$(mktemp -d); trap 'rm -rf $T' EXIT; fi
 
 # the reference: the tag's soft PHY, its modules and package renamed orig_*
@@ -48,15 +50,20 @@ for f in $(sed -n 's/^ *\(.*\.s\?v\) *$/\1/p' "$HERE/sources.txt"); do
   case "$f" in *.sv) fix "$ROOT/gateware/rtl/softphy/$f"; NEW="$NEW $T/$f";; *) NEW="$NEW $ROOT/gateware/rtl/softphy/$f";; esac
 done
 
+rm -f "$T/cmp.vvp"
 iverilog -g2012 -o "$T/cmp.vvp" -s tb "$HERE/tb_softphy_compare.v" "$HERE/prims_sim.v" \
   "$T/orig_usb_pkg.sv" "$T/orig_usb_phy_rx.sv" "$T/orig_usb_phy_tx.sv" "$T/orig_usb_phy.sv" "$T/orig_bit_gearbox.sv" \
-  "$T/orig_usb_cdr.v" "$T/orig_usb_phy_gowin_sl.v" "$T/orig_softphy_utmi.v" $NEW 2>&1 \
-  | grep -v -E 'sorry: constant selects|coerced to inout|no sensitivities|Padding' || true
+  "$T/orig_usb_cdr.v" "$T/orig_usb_phy_gowin_sl.v" "$T/orig_softphy_utmi.v" $NEW > "$T/iverilog.log" 2>&1 \
+  || { cat "$T/iverilog.log"; echo "run.sh: iverilog failed"; exit 1; }
+grep -v -E 'sorry: constant selects|coerced to inout|no sensitivities|Padding' "$T/iverilog.log" || true
 
 status=0
 s=1
 while [ $s -le "$SEEDS" ]; do
-  vvp -n "$T/cmp.vvp" +seed=$s +hs_us=$HS +fs_us=$FS $SOFTPHY_ARGS > "$T/s$s.out" || true
+  # the dividers' start-up skew, by seed: none, clk60 2 ns ahead of pclk, 2 ns behind (up to 2.1 ns on the device)
+  case $((s % 3)) in 1) SKEW="";; 2) SKEW="+clk60_lead_ps=2000";; 0) SKEW="+clk60_lag_ps=2000";; esac
+  echo "seed $s ${SKEW:-(no skew)}"
+  vvp -n "$T/cmp.vvp" +seed=$s +hs_us=$HS +fs_us=$FS $SKEW $SOFTPHY_ARGS > "$T/s$s.out" || status=1
   grep -v -e finish -e "^  [0-9]* us:" "$T/s$s.out" | tail -n 12
   tail -n 2 "$T/s$s.out" | grep -q '^PASS' || status=1
   s=$((s + 1))

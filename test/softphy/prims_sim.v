@@ -25,12 +25,26 @@ module DHCE (input wire CLKIN, input wire CEN, output wire CLKOUT);
 endmodule
 
 // divide by 8, the first rising edge on the first input edge after reset
+// (+clk60_lead_ps=N: clk60 N ps ahead of pclk, +clk60_lag_ps=N behind: the two dividers leave reset up to one
+// 480 MHz period apart on the device; the divider of the 960 MHz input is pclk's, of the 480 MHz one clk60's)
 module CLKDIV (input wire HCLKIN, input wire RESETN, input wire CALIB, output reg CLKOUT = 1'b0);
     parameter DIV_MODE = "8";
     reg [1:0] cnt = 2'd3;
+    reg div = 1'b0;
+    integer lead = 0, lag = 0, skew = 0;
+    time last = 0, period = 0;
+    initial begin
+        if (!$value$plusargs("clk60_lead_ps=%d", lead)) lead = 0;
+        if (!$value$plusargs("clk60_lag_ps=%d", lag)) lag = 0;
+    end
+    always @(posedge HCLKIN) begin
+        period = $time - last; last = $time;
+        skew = period > 1500 ? lag : lead;      // the 480 MHz input: clk60's divider, delayed to lag
+    end
     always @(posedge HCLKIN or negedge RESETN)
-        if (!RESETN) begin cnt <= 2'd3; CLKOUT <= 1'b0; end
-        else begin cnt <= cnt + 2'd1; if (cnt == 2'd3) CLKOUT <= ~CLKOUT; end
+        if (!RESETN) begin cnt <= 2'd3; div <= 1'b0; end
+        else begin cnt <= cnt + 2'd1; if (cnt == 2'd3) div <= ~div; end
+    always @(div) CLKOUT <= #(skew) div;
 endmodule
 
 // 16 samples per PCLK, on both FCLK edges, Q0 the earliest
