@@ -9,6 +9,9 @@ Needs elixir_hls 0.3.0.
   control transfer takes 11.8 ms and a tune 474 ms, against 9.2 ms and 448 ms with 0.3.1's loop instance (#35).
 - `HW` reads and writes registers by name, `runtime().reg_read(:hw_kernels.reg(@package, reg))`, without a cache of
   their numbers: elixir_hls 0.3.0 resolves them in the build (elixir-hls-dev#250).
+- Control transfers: a repeated IN packet (its DATA toggle not the expected one) counts with the errors, 3 in a row,
+  then the transfer is tried again as after errors; a device that keeps repeating no longer holds the driver for
+  ever. The status IN of an OUT is done only on a zero-length DATA1 (#14).
 
 ## 0.3.1 (2026-12-19)
 
