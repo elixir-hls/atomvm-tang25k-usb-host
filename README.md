@@ -126,12 +126,16 @@ byte enables set writes the whole word (elixir-hls memories). `EHLS.Memory`'s `p
 ## The soft PHY (no PHY chip)
 
 `phy: "soft"` runs the host on a USB 2.0 HS PHY inside the FPGA: Dock J4, a few resistors and two
-LVDS input pairs used as comparators, 4x oversampling at 960 MHz. The PHY is Verilog
-(gateware/rtl/softphy/, after [ciniml/fpga_samples](https://github.com/ciniml/fpga_samples)' `UsbPhy`):
-the package places it beside its circuits (`verilog/1` of `EHLS.Blocks`) with its pins and clock
-constraints. Its link, `EHLS.USBHost.UTMILink`, is written in elixir-hls on the PHY's UTMI and its
-60 MHz clock; it answers the register accesses as a USB3300 does (ID 0424:0004), so the driver and
-the other blocks are the same for both PHYs.
+LVDS input pairs used as comparators, 4x oversampling at 960 MHz (after
+[ciniml/fpga_samples](https://github.com/ciniml/fpga_samples)' `UsbPhy`). Only what needs Gowin's
+primitives is Verilog (gateware/rtl/softphy/: the serialisers, the clocks and their start-up order),
+placed beside the circuits (`verilog/1` of `EHLS.Blocks`) with its pins and clock constraints; the
+rest is elixir-hls: the front end on the PHY's 120 MHz clock (`EHLS.USBHost.SoftFront`: squelch, clock /
+data recovery, bytes, the FS / LS view), the line coding on its 60 MHz clock (`EHLS.USBHost.SoftLine`:
+NRZI, bit stuffing, SYNC / EOP, HS / FS / LS) and the link, `EHLS.USBHost.UTMILink`, which answers the
+register accesses as a USB3300 does (ID 0424:0004), so the driver and the other blocks are the same for
+both PHYs. The two clocks come from one PLL, so the circuits cross between them with
+`cdc(..., mode: :related)`, one register.
 
 The PHY decides which circuits are built, so it is an option of the build, in the application's
 config (as the package's circuits are compiled with it):
@@ -175,6 +179,6 @@ From usb-rtl-sdr-tang25k and usb-rtl-sdr-tv.
 
 ## License
 
-Apache-2.0 (see [LICENSE](LICENSE)), except the files from ciniml/fpga_samples in
-gateware/rtl/softphy/ (marked in each file and in its README): Boost Software License 1.0
-(gateware/rtl/softphy/LICENSE_1_0.txt).
+Apache-2.0 (see [LICENSE](LICENSE)), except what comes from ciniml/fpga_samples, marked in each file:
+files in gateware/rtl/softphy/ (see its README) and the soft PHY's logic after it (lib/soft_front.ex,
+lib/soft_line.ex): Boost Software License 1.0 (gateware/rtl/softphy/LICENSE_1_0.txt).

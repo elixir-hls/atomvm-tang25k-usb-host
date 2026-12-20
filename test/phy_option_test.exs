@@ -21,10 +21,12 @@ defmodule EHLS.USBHost.PhyOptionTest do
     assert error.message =~ ~s(config :elixir_hls, block_options: [{EHLS.USBHost, phy: "soft"}])
   end
 
-  test "phy: \"soft\": its pads on J4, the clock the PHY's clk60, softphy_utmi beside the circuits" do
+  test "phy: \"soft\": its pads on J4, the PHY's two related clocks, softphy_utmi beside the circuits" do
     e = EHLS.USBHost.endpoints([phy: "soft"], "soft")
 
-    assert e.ulpi_clk == {:clock, :module, 16.667}
+    assert e.usbphy_pclk == {:clock, :module, 8.333}
+    assert e.ulpi_clk == {:clock, :module, 16.667, related: :usbphy_pclk}
+    assert e.usbphy_samples == {:wire, 16} and e.usbphy_ser_bits == {:wire, 4}
     for name <- [:dir, :nxt, :data, :stp, :rst], do: refute(Map.has_key?(e, name))
     assert {:pads, [p: "j4:0", n: "j4:4"], dx} = e.dx
     assert dx[:io_standard] == "LVCMOS33D" and dx[:drive] == 8 and dx[:diff_termination] == :off
@@ -38,10 +40,15 @@ defmodule EHLS.USBHost.PhyOptionTest do
     %{softphy: m} = EHLS.USBHost.verilog(phy: "soft")
     assert m.module == "softphy_utmi"
     assert m.ports.clk60_o == {:out, :ulpi_clk}
+    assert m.ports.pclk_o == {:out, :usbphy_pclk}
+    assert m.ports.samples_o == {:out, :usbphy_samples, clock: :usbphy_pclk}
+    assert m.ports.rst_o == {:out, :usbphy_rst, clock: :ulpi_clk}
+    refute Map.has_key?(m.ports, :utmi_data_out)
     assert m.ports.usb_term_dn == {:inout, {:pads, :term, :dn}}
     assert Enum.map(m.sources, &Path.basename/1) |> List.last() == "softphy_utmi.v"
     assert Enum.all?(m.sources, &File.exists?/1)
-    assert Enum.any?(m.sdc, &(&1 =~ "{instance}/u_phy/u_clkdiv_60/CLKOUT"))
+    assert Enum.any?(m.sdc, &(&1 =~ "{instance}/u_io/u_clkdiv_60/CLKOUT"))
+    assert Enum.any?(m.sdc, &(&1 =~ "{instance}/u_io/u_clkdiv_p/CLKOUT"))
     assert EHLS.USBHost.verilog([]) == %{}
   end
 
