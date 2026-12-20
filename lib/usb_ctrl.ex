@@ -25,7 +25,9 @@ defmodule EHLS.USBHost.Ctrl do
 
   As the C: each packet is asked again on NAK until 500 ms have passed since it was first asked, and after up
   to 3 errors in a row (timeout, CRC, receive or PID error, abort); a repeated IN packet (its DATA PID not the
-  toggle's: our ACK was lost) is asked again; an OUT answered NYET is followed by PINGs until ACK; a STALL in the
+  toggle's: our ACK was lost) is asked again, counted with the errors (3 in a row, without restarting the NAK
+  limit; past them the packet failed as after errors); the status IN of an OUT is done on a zero-length DATA1
+  only (anything else -EPROTO); an OUT answered NYET is followed by PINGs until ACK; a STALL in the
   data stage of an IN after some data ends it; after a STALL or errors the whole transfer is tried again, three
   times in all.
   """
@@ -133,6 +135,8 @@ defmodule EHLS.USBHost.Ctrl do
 
         stage == 2 and dir == 1 ->
           cond do
+            # a repeat (our ACK lost), counted with the errors
+            pid != expect and errs + 1 > @err_retries -> {3, stage, done_n, toggle, @st_eio}
             pid != expect -> {1, 2, done_n, toggle, 0}
             rx_len < mps or got2 >= len -> {2, 3, got2, bxor(toggle, 1), 0}
             true -> {2, 2, got2, bxor(toggle, 1), 0}
@@ -154,11 +158,13 @@ defmodule EHLS.USBHost.Ctrl do
           end
 
         true ->
-          ok = if dir == 1, do: pid == @pid_ack or pid == @pid_nyet, else: pid == @pid_data1
+          ok = if dir == 1, do: pid == @pid_ack or pid == @pid_nyet, else: pid == @pid_data1 and rx_len == 0
           if ok, do: {4, 0, done_n, toggle, 0}, else: {3, stage, done_n, toggle, @st_eproto}
       end
 
     # failed: after a STALL or errors the whole transfer again, CTRL_TRIES in all
+    # a repeat asks the same packet again without restarting its NAK limit and error count
+    repeat = if outcome == 1 and stage == 2 and dir == 1, do: 1, else: 0
     failed = if (retry == 2 and stall_end == 0) or outcome == 3, do: 1, else: 0
     status = if retry == 2 and stall_end == 0, do: err1, else: err2
     again = if failed == 1 and (status == @st_eio or status == @st_epipe) and tries + 1 < @ctrl_tries, do: 1, else: 0
@@ -187,6 +193,7 @@ defmodule EHLS.USBHost.Ctrl do
         new_try == 1 -> {1, 0, 1}
         give_up == 1 or outcome == 4 -> {2, 0, 0}
         ss_ack == 1 or cs_tick == 1 -> {1, 1, 0}
+        repeat == 1 -> {1, 0, 0}
         outcome == 1 or outcome == 2 -> {1, 0, 1}
         retry == 1 -> {1, 0, 0}
         true -> {0, 0, 0}
@@ -206,7 +213,8 @@ defmodule EHLS.USBHost.Ctrl do
     reply = {reply_status, s_done, reply_stage, lp2, lf2, naks2, errors2}
 
     # a new try clears the stats (as ctrl_*_once); a new packet restarts its NAK limit and error count
-    {deadline3, errs3, cs3} = if fresh == 1, do: {@nak_ticks, 0, @cs_tries}, else: {deadline_t, errs2, cs_left2}
+    errs_r = if repeat == 1, do: errs + 1, else: errs2
+    {deadline3, errs3, cs3} = if fresh == 1, do: {@nak_ticks, 0, @cs_tries}, else: {deadline_t, errs_r, cs_left2}
     cs4 = if ss_ack == 1, do: @cs_tries, else: cs3
     {naks3, errors3, lp3, lf3} = if new_try == 1, do: {0, 0, 0, 0}, else: {naks2, errors2, lp2, lf2}
 

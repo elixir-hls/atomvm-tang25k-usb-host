@@ -7,6 +7,7 @@ defmodule CtrlStepTest do
   @eio 1
   @eagain 2
   @epipe 3
+  @eproto 4
 
   @ack 0xD2
   @stall 0x1E
@@ -63,6 +64,14 @@ defmodule CtrlStepTest do
     assert length(for({2, _, _, _, _, _} <- r.xacts, do: 1)) == 4
   end
 
+  test "a packet repeated without end: 3 repeats in a row, then the whole transfer again, 3 tries, then -EIO (#14)" do
+    r = ctrl_in([desc: @desc, mps0: 8, repeat_forever: true], 64, route(8))
+    assert {r.status, r.stage} == {@eio, 2}
+    # each try: the SETUP, the first IN taken, then 4 INs of the same packet (3 repeats asked again, the 4th fails)
+    assert length(for({0, _, _, _, _, _} <- r.xacts, do: 1)) == 3
+    assert length(for({2, _, _, _, _, _} <- r.xacts, do: 1)) == 3 * 5
+  end
+
   test "errors are asked again, up to 3 in a row" do
     # the second and third transactions (the IN) time out twice, then it is answered
     r = ctrl_in([desc: @desc, errors: [1, 2]], 18)
@@ -99,6 +108,11 @@ defmodule CtrlStepTest do
     r = CtrlRunner.run(USBDeviceModel.new([]), :out, 0, @set_address, 0, route())
     assert {r.status, r.count} == {@ok, 0}
     assert Enum.map(r.xacts, &elem(&1, 0)) == [0, 2]
+  end
+
+  test "the status IN of an OUT with data: -EPROTO, not done (#14)" do
+    r = CtrlRunner.run(USBDeviceModel.new(status_data: <<1, 2>>), :out, 0, @set_address, 0, route())
+    assert {r.status, r.stage} == {@eproto, 3}
   end
 
   test "an OUT data stage in packets of mps0 from tx_buf after the SETUP, NYET followed by PINGs" do
