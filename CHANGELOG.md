@@ -4,6 +4,13 @@
 
 Needs elixir_hls 0.3.0.
 
+- The soft PHY's logic in elixir-hls (stage B): the front end on its 120 MHz clock (`EHLS.USBHost.SoftFront`:
+  squelch, clock / data recovery, bytes, the FS / LS view, the serialiser's words) and the line coding on its 60 MHz
+  clock (`EHLS.USBHost.SoftLine`: NRZI, bit stuffing, SYNC / EOP, HS / FS / LS). Only what needs Gowin's primitives
+  stays Verilog (`softphy_io.v`). The two clocks are related and cross with `cdc(..., mode: :related)`, never relying
+  on a hold on the edge they share (the dividers may start 2.1 ns apart). `test/softphy/run.sh` compares the PHY at
+  the pins and the UTMI with the hand-written one of 0.3.x, the dividers' skew included: no difference. The FM radio
+  on it needs Gowin place 3 and atomvm_tang25k_hls 0.3.0's smaller application pack (#45).
 - The control transfer as a plain function, `EHLS.USBHost.Ctrl.ctrl_transfer(req, hw)`, in place of the loop
   instance (elixir-hls removes loop instances); C inside the driver's C on the board. On the board (FM radio) a
   control transfer takes 11.8 ms and a tune 474 ms, against 9.2 ms and 448 ms with 0.3.1's loop instance (#35).
