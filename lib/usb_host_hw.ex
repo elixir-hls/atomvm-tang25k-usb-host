@@ -13,9 +13,10 @@ defmodule EHLS.USBHost.HW do
   @compile {:no_warn_undefined, :hw_kernels}
   @package :usbh
 
-  def read(reg), do: runtime().reg_read(index(:reg, reg))
+  # a register by name: in the C the build gives its number (elixir-hls-dev#250), nothing kept here
+  def read(reg), do: runtime().reg_read(:hw_kernels.reg(@package, reg))
 
-  def write(reg, value), do: runtime().reg_write(index(:reg, reg), value)
+  def write(reg, value), do: runtime().reg_write(:hw_kernels.reg(@package, reg), value)
 
   def tx_write(offset, data) do
     pad = rem(4 - rem(byte_size(data), 4), 4)
@@ -35,8 +36,8 @@ defmodule EHLS.USBHost.HW do
 
   defp memory(name), do: index(:memory, name)
 
-  # a register's or a buffer's number in the runtime, looked up by name once per process (a lookup costs about a
-  # millisecond on the board, more than the access)
+  # a buffer's number in the runtime, looked up by name once per process (a lookup costs about a millisecond on the
+  # board, more than the access; the build does not give memories' numbers yet)
   defp index(kind, name) do
     case :erlang.get({__MODULE__, kind, name}) do
       :undefined ->
@@ -48,8 +49,6 @@ defmodule EHLS.USBHost.HW do
         i
     end
   end
-
-  defp lookup(:reg, name), do: :hw_kernels.reg(@package, name)
 
   defp lookup(:memory, name) do
     {index, _width, _signed, _depth, _writable} = :hw_kernels.memory(@package, name)
