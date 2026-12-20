@@ -23,7 +23,7 @@ defmodule AtomVMTang25KUSBHost.MixProject do
   defp deps do
     [
       # ELIXIR_HLS=<elixir-hls checkout>: that checkout instead of the release (for the tests before one)
-      if(path = System.get_env("ELIXIR_HLS"), do: {:elixir_hls, path: path}, else: {:elixir_hls, "~> 0.2.1"})
+      if(path = System.get_env("ELIXIR_HLS"), do: {:elixir_hls, path: path}, else: {:elixir_hls, "~> 0.3.0"})
     ]
   end
 end

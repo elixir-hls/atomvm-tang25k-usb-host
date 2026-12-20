@@ -63,8 +63,7 @@ defmodule EHLS.USBHost do
   }
 
   # the soft PHY's Verilog (gateware/rtl/softphy/), the package first
-  @softphy Enum.map(~w(usb_pkg.sv usb_phy_rx.sv usb_phy_tx.sv usb_phy.sv bit_gearbox.sv usb_cdr.v usb_phy_gowin_sl.v
-                       pll_usb60.v pll_hs960.v softphy_utmi.v),
+  @softphy Enum.map(~w(softphy_io.v pll_usb60.v pll_hs960.v softphy_utmi.v),
                     &Path.expand("../gateware/rtl/softphy/#{&1}", __DIR__))
   for path <- @softphy, do: @external_resource path
 
@@ -74,18 +73,29 @@ defmodule EHLS.USBHost do
   @softphy_sdc [
     "create_clock -name usbphy_f960 -period 1.0417 -waveform {0 0.5208} [get_pins {{instance}/u_pll_os/PLLA_inst/CLKOUT0}]",
     "create_clock -name usbphy_f480 -period 2.0833 -waveform {0 1.0417} [get_pins {{instance}/u_pll_os/PLLA_inst/CLKOUT1}]",
-    "create_clock -name usbphy_pclk -period 8.3333 -waveform {0 4.1667} [get_pins {{instance}/u_phy/u_clkdiv_p/CLKOUT}]",
-    "create_clock -name usbphy_clk60 -period 16.6667 -waveform {0 8.3333} [get_pins {{instance}/u_phy/u_clkdiv_60/CLKOUT}]",
+    "create_clock -name usbphy_pclk -period 8.3333 -waveform {0 4.1667} [get_pins {{instance}/u_io/u_clkdiv_p/CLKOUT}]",
+    "create_clock -name usbphy_clk60 -period 16.6667 -waveform {0 8.3333} [get_pins {{instance}/u_io/u_clkdiv_60/CLKOUT}]",
     "set_clock_groups -asynchronous -group [get_clocks {usbphy_f960 usbphy_f480 usbphy_pclk usbphy_clk60}]",
     "set_false_path -from [get_clocks {usbphy_pclk}] -to [get_clocks {usbphy_f960 usbphy_f480}]",
     "set_clock_uncertainty -setup -from [get_clocks {usbphy_clk60}] -to [get_clocks {usbphy_pclk}] 2.1",
     "set_clock_uncertainty -setup -from [get_clocks {usbphy_pclk}] -to [get_clocks {usbphy_clk60}] 2.1"
   ]
 
-  # the UTMI between the soft PHY (its Verilog) and its link, on the PHY's clk60
+  # the soft PHY's wires: the UTMI between its line coding (EHLS.USBHost.SoftLine) and the link, on clk60; between
+  # softphy_utmi (the primitives), the front end (EHLS.USBHost.SoftFront, pclk) and the line coding
   @utmi %{utmi_data_out: 8, utmi_txvalid: 1, utmi_txready: 1, utmi_data_in: 8, utmi_rxactive: 1, utmi_rxvalid: 1,
           utmi_rxerror: 1, utmi_linestate: 2, utmi_opmode: 2, utmi_xcvrselect: 2, utmi_termselect: 1,
-          utmi_phy_reset: 1}
+          utmi_phy_reset: 1,
+          # pclk: the deserialisers, the serialiser, resets, ph
+          usbphy_prst: 1, usbphy_ph: 1, usbphy_samples: 16, usbphy_cdp: 16, usbphy_cdn: 16, usbphy_ser_bits: 4,
+          usbphy_dx_oen: 1, usbphy_se0_drv: 1,
+          # pclk: inside the front end
+          usbphy_samples_m: 16, usbphy_sq: 1, usbphy_reacq: 1, usbphy_sq_long: 1, usbphy_bits: 5, usbphy_nbits: 4,
+          usbphy_act: 1, usbphy_gb_valid: 1, usbphy_gb_word: 8, usbphy_se0: 1, usbphy_dd: 1, usbphy_w_oe: 1,
+          # pclk -> clk60: the receive view
+          usbphy_m_dd: 8, usbphy_m_dd_valid: 1, usbphy_m_dp: 8, usbphy_m_dn: 8,
+          # clk60: the line coding's reset, its line levels and the HS termination
+          usbphy_rst: 1, usbphy_tx_dp: 8, usbphy_tx_dn: 8, usbphy_tx_oe: 1, usbphy_term_en: 1}
 
   # USB3300 DS Table 6.2 + 0.5 ns skew allowance (ns): the PHY's clock-to-out 2..5, its setup 5, hold 0
   @inputs [clock: :ulpi_clk, min: 1.5, max: 5.5]
@@ -156,7 +166,8 @@ defmodule EHLS.USBHost do
   @impl true
   def circuits,
     do: [EHLS.USBHost.ULPILink, EHLS.USBHost.UTMILink, EHLS.USBHost.TxMux, EHLS.USBHost.HSChirp, EHLS.USBHost.SOF, EHLS.USBHost.XactArb,
-         EHLS.USBHost.Xact, EHLS.USBHost.BulkIn, EHLS.USBHost.Bufs, EHLS.USBHost.Control]
+         EHLS.USBHost.Xact, EHLS.USBHost.BulkIn, EHLS.USBHost.Bufs, EHLS.USBHost.Control,
+         EHLS.USBHost.SoftFront, EHLS.USBHost.SoftLine]
 
   @impl true
   def endpoints(options), do: endpoints(options, @circuit_phy)
@@ -218,12 +229,14 @@ defmodule EHLS.USBHost do
     }
   end
 
-  # the soft PHY's pads (its Verilog's, as softphy.py had them), the UTMI to its link, the clock: its clk60
+  # the soft PHY's pads (its Verilog's, as softphy.py had them), its wires, the clocks: its pclk and clk60, one VCO's
+  # (every clk60 edge a pclk edge)
   defp pads("soft", pins) do
     pair = [pull: :none, vccio: "3.3", diff_termination: :off]
 
     %{
-      ulpi_clk: {:clock, :module, 16.667},
+      usbphy_pclk: {:clock, :module, 8.333},
+      ulpi_clk: {:clock, :module, 16.667, related: :usbphy_pclk},
       dx: {:pads, [p: pins.dx_p, n: pins.dx_n], [io_standard: "LVCMOS33D", drive: 8] ++ pair},
       cmpdp: {:pads, [p: pins.cmpdp_p, n: pins.cmpdp_n], [io_standard: "LVDS25"] ++ pair},
       cmpdm: {:pads, [p: pins.cmpdm_p, n: pins.cmpdm_n], [io_standard: "LVDS25"] ++ pair},
@@ -239,24 +252,25 @@ defmodule EHLS.USBHost do
         %{}
 
       "soft" ->
-        out = fn wire -> {:out, wire, clock: :ulpi_clk} end
+        p = fn wire -> {:out, wire, clock: :usbphy_pclk} end
 
         %{softphy: %{
             module: "softphy_utmi",
             sources: @softphy,
             ports: %{
               clk_ref: {:in, {:clock, :board, 50_000_000}},
-              clk60_o: {:out, :ulpi_clk},
+              clk60_o: {:out, :ulpi_clk}, pclk_o: {:out, :usbphy_pclk},
               usb_dx_p: {:inout, {:pads, :dx, :p}}, usb_dx_n: {:inout, {:pads, :dx, :n}},
               usb_cmpdp_p: {:in, {:pads, :cmpdp, :p}}, usb_cmpdp_n: {:in, {:pads, :cmpdp, :n}},
               usb_cmpdm_p: {:in, {:pads, :cmpdm, :p}}, usb_cmpdm_n: {:in, {:pads, :cmpdm, :n}},
               usb_term_dp: {:inout, {:pads, :term, :dp}}, usb_term_dn: {:inout, {:pads, :term, :dn}},
-              utmi_data_out: {:in, :utmi_data_out}, utmi_txvalid: {:in, :utmi_txvalid},
-              utmi_txready: out.(:utmi_txready), utmi_data_in: out.(:utmi_data_in),
-              utmi_rxactive: out.(:utmi_rxactive), utmi_rxvalid: out.(:utmi_rxvalid),
-              utmi_rxerror: out.(:utmi_rxerror), utmi_linestate: out.(:utmi_linestate),
-              utmi_opmode: {:in, :utmi_opmode}, utmi_xcvrselect: {:in, :utmi_xcvrselect},
-              utmi_termselect: {:in, :utmi_termselect}, phy_reset: {:in, :utmi_phy_reset}
+              # the front end's (pclk)
+              prst_o: p.(:usbphy_prst), ph_o: p.(:usbphy_ph), samples_o: p.(:usbphy_samples),
+              cdp_o: p.(:usbphy_cdp), cdn_o: p.(:usbphy_cdn), ser_bits_i: {:in, :usbphy_ser_bits},
+              dx_oen_i: {:in, :usbphy_dx_oen}, se0_drv_i: {:in, :usbphy_se0_drv},
+              # the line coding's (clk60)
+              term_en_i: {:in, :usbphy_term_en}, rst_o: {:out, :usbphy_rst, clock: :ulpi_clk},
+              phy_reset: {:in, :utmi_phy_reset}
             },
             sdc: @softphy_sdc
           }}
