@@ -43,7 +43,7 @@ defmodule EHLS.USBHost.SoftLine do
   # fe_hs, linestate}: the bits for the decoder (fe_n of them, fe_j their levels, 1 = J) and LineState
   defhls rx_line(
            {rst, tx_oe, xcvr, termsel, dp, dn, dd, dd_valid} :: {u1, u1, u2, u1, u8, u8, u8, u1},
-           {s_prev, ls_filt, phase, fe_j, fe_se0, fe_n, fe_hs, linestate} ::
+           {s_prev, ls_filt, phase, fe_j, fe_se0, _fe_n, _fe_hs, linestate} ::
              {u2, u2, u6, u8, u8, u4, u1, u2}
          ) ::
            {u2, u2, u6, u8, u8, u4, u1, u2} do
