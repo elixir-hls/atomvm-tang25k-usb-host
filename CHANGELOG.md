@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0 (2026-12-21)
+
+Needs elixir_hls 0.3.0.
+
+- The soft PHY's logic in elixir-hls (stage B): the front end on its 120 MHz clock (`EHLS.USBHost.SoftFront`:
+  squelch, clock / data recovery, bytes, the FS / LS view, the serialiser's words) and the line coding on its 60 MHz
+  clock (`EHLS.USBHost.SoftLine`: NRZI, bit stuffing, SYNC / EOP, HS / FS / LS). Only what needs Gowin's primitives
+  stays Verilog (`softphy_io.v`). The two clocks are related and cross with `cdc(..., mode: :related)`, never relying
+  on a hold on the edge they share (the dividers may start 2.1 ns apart). `test/softphy/run.sh` compares the PHY at
+  the pins and the UTMI with the hand-written one of 0.3.x, the dividers' skew included: no difference. The FM radio
+  on it needs Gowin place 3 and atomvm_tang25k_hls 0.3.0's smaller application pack (#45).
+- The control transfer as a plain function, `EHLS.USBHost.Ctrl.ctrl_transfer(req, hw)`, in place of the loop
+  instance (elixir-hls removes loop instances); C inside the driver's C on the board. On the board (FM radio) a
+  control transfer takes 11.8 ms and a tune 474 ms, against 9.2 ms and 448 ms with 0.3.1's loop instance (#35).
+- `HW` reads and writes registers by name, `runtime().reg_read(:hw_kernels.reg(@package, reg))`, without a cache of
+  their numbers: elixir_hls 0.3.0 resolves them in the build (elixir-hls-dev#250).
+- Control transfers: a repeated IN packet (its DATA toggle not the expected one) counts with the errors, 3 in a row,
+  then the transfer is tried again as after errors; a device that keeps repeating no longer holds the driver for
+  ever. The status IN of an OUT is done only on a zero-length DATA1 (#14).
+
 ## 0.3.1 (2026-12-19)
 
 Needs elixir_hls 0.2.1.
@@ -7,8 +27,6 @@ Needs elixir_hls 0.2.1.
 - The commands and their answers cross between :sys and the ULPI clock as snapshots, not event FIFOs; with
   elixir_hls 0.2.1's snapshot as a handshake the host alone takes about 2,700 LUTs and 2,900 registers
   instead of 4,400 and 6,000 (#38).
-- The control transfer as a plain function, `EHLS.USBHost.Ctrl.ctrl_transfer(req, hw)`, in place of the loop
-  instance (elixir-hls removes loop instances); C inside the driver's C on the board (#35).
 
 ## 0.3.0 (2026-12-15)
 
