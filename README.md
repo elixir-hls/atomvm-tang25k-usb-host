@@ -1,14 +1,14 @@
-# atomvm-tang25k-usb-host
+# ehls_usb_host
 
 A USB 2.0 high-speed host on a USB3300 ULPI PHY or on a PHY inside the FPGA (the soft PHY), for
-[atomvm-tang25k-hls](https://github.com/elixir-hls/atomvm-tang25k-hls) (with [elixir-hls](https://github.com/elixir-hls/elixir-hls)): a block
+[ehls_tang25k_riscv](https://github.com/elixir-hls/ehls_tang25k_riscv) (with [elixir-hls](https://github.com/elixir-hls/elixir-hls)): a block
 package (`EHLS.Blocks`) whose bulk IN engine feeds a pipeline directly, so a device's data
 stream never passes through the CPU.
 
 In the application's mix.exs, beside its target:
 
 ```elixir
-{:atomvm_tang25k_usb_host, "~> 0.3"}
+{:ehls_usb_host, "~> 0.3"}
 ```
 
 ```elixir
@@ -33,7 +33,7 @@ to enumerate and set up a device.
 
 Device drivers are written in Elixir on `:usb_host` (lib/usb_host.erl): bus reset, enumeration (directly or behind a USB 2.0 hub), control
 transfers, the bulk IN engine's start / stop / counters, the host's state for diagnosis.
-[atomvm-tang25k-rtlsdr](https://github.com/elixir-hls/atomvm-tang25k-rtlsdr) is one. How
+[ehls_rtlsdr](https://github.com/elixir-hls/ehls_rtlsdr) is one. How
 to write one: [docs/driver-guide.md](docs/driver-guide.md) ([日本語](docs/driver-guide.ja.md)).
 
 Underneath is one Elixir process, `EHLS.USBHost.Driver` (lib/usb_host_driver.ex), that owns the host's
@@ -80,7 +80,7 @@ be left unconnected (USB3300 modules pull it down); a RESET wire picking up a ne
 signal knocks the PHY out.
 
 These pins take J5-9 (E11, `j5:1`) and J5-5 (L5, `j5:3`), which
-[atomvm-tang25k-i2s](https://github.com/elixir-hls/atomvm-tang25k-i2s) uses by default; pins used
+[ehls_i2s](https://github.com/elixir-hls/ehls_i2s) uses by default; pins used
 twice stop the build. With I2S on the free pins of J5, as the FM radio runs on the board:
 
 ```elixir

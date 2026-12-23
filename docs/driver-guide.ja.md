@@ -2,10 +2,10 @@
 
 [English](driver-guide.md) | 日本語
 
-atomvm-tang25k-hls で作るアプリケーションから、USB のデバイスを使う方法を説明します。
+ehls_tang25k_riscv で作るアプリケーションから、USB のデバイスを使う方法を説明します。
 ドライバは、このパッケージの `:usb_host` の関数を使って、Elixir で書きます。デバイスから
 来るデータの流れは、CPU を通らずに、FPGA のパイプラインに入ります。
-[atomvm-tang25k-rtlsdr](https://github.com/elixir-hls/atomvm-tang25k-rtlsdr)（`RTLSDR`）が、
+[ehls_rtlsdr](https://github.com/elixir-hls/ehls_rtlsdr)（`RTLSDR`）が、
 すべてを備えた例です。この資料は、それに沿って説明します。
 
 ## 仕事の分け方
@@ -34,10 +34,10 @@ mydev/
 アプリケーションの hls.env には、このパッケージとドライバの両方を書きます。
 
 ```sh
-EHLS_BLOCKS=../atomvm-tang25k-usb-host:../mydev
+EHLS_BLOCKS=../ehls_usb_host:../mydev
 ```
 
-atomvm-tang25k-hls のスクリプトが、各パッケージの lib/ を、アプリケーションのパックに
+ehls_tang25k_riscv のスクリプトが、各パッケージの lib/ を、アプリケーションのパックに
 組み込みます。`:usb_host` は、SoC に USB ホストがあるとき（アプリケーションが
 `EHLS.USBHost` を使うとき）に、ホストを動かせます。
 
@@ -121,7 +121,7 @@ PHY のレジスタ（PHY が応答しないときは 0xFF）、最後の RX CMD
 
 ドライバは、`:usb_host` を、差し替えられるモジュールとして呼びます。RTLSDR は、それを
 プロセス辞書（`:rtlsdr_usb`）から取るので、テストでは、同じ関数を持つ偽のモジュールを
-入れられます。偽のモジュールは、転送を記録し、読み出しに答えます。atomvm-tang25k-rtlsdr の
+入れられます。偽のモジュールは、転送を記録し、読み出しに答えます。ehls_rtlsdr の
 `test/ref/transfers.sh` は、この方法で、ドライバを、置き換える前の C のドライバとホストの
 上で比べ、すべての転送が同じであることを確かめています。
 

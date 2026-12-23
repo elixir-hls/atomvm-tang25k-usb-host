@@ -2,10 +2,10 @@
 
 English | [日本語](driver-guide.ja.md)
 
-How to drive a USB device from an application built with atomvm-tang25k-hls. The driver is
+How to drive a USB device from an application built with ehls_tang25k_riscv. The driver is
 written in Elixir on this package's `:usb_host` functions, and the device's data stream goes
 into an FPGA pipeline without passing through the CPU.
-[atomvm-tang25k-rtlsdr](https://github.com/elixir-hls/atomvm-tang25k-rtlsdr) (`RTLSDR`) is a
+[ehls_rtlsdr](https://github.com/elixir-hls/ehls_rtlsdr) (`RTLSDR`) is a
 complete example; this guide follows it.
 
 ## How the work is divided
@@ -33,10 +33,10 @@ mydev/
 The application names both this package and the driver in its hls.env:
 
 ```sh
-EHLS_BLOCKS=../atomvm-tang25k-usb-host:../mydev
+EHLS_BLOCKS=../ehls_usb_host:../mydev
 ```
 
-atomvm-tang25k-hls's scripts compile every package's lib/ into the application's pack, and
+ehls_tang25k_riscv's scripts compile every package's lib/ into the application's pack, and
 `:usb_host` reaches the host when the SoC has it (the application uses `EHLS.USBHost`).
 
 ## The steps
@@ -119,7 +119,7 @@ application for a log (as `RTLSDR.debug/0` does) and open the device again from 
 
 `:usb_host` is called through a module the driver can replace: RTLSDR takes it from its
 process dictionary (`:rtlsdr_usb`), so a test puts in a mock module with the same functions
-that records the transfers and answers the reads. atomvm-tang25k-rtlsdr's
+that records the transfers and answers the reads. ehls_rtlsdr's
 `test/ref/transfers.sh` runs the driver this way against the C driver it replaced, on the
 host, and requires every transfer to be the same.
 
